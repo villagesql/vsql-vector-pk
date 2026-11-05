@@ -71,14 +71,28 @@ inline DistFn dist_for_metric(double code) {
   return nullptr;
 }
 
-// Whether this metric has a quantized (int16) kernel, and so whether an index
-// on it can attach a vector cache. Only squared L2 today: quantize.h has
-// dist_squared_l2_q and nothing else. Cosine is next and needs normalization
-// at cache-fill time plus its own kernel; inner product needs a kernel; L1 has
-// no precomputable per-vector reduction. The list lives here, next to the
-// metric codes, so adding a metric means touching one place.
+// The metrics with a quantized (int16) kernel in quantize.h. An enum rather
+// than a function pointer so the evaluator's switch inlines the kernel, as
+// it did when squared L2 was the only one.
+enum class QuantizedMetric { NONE, L2_SQUARED, COSINE, NEGATIVE_INNER_PRODUCT };
+
+// Map a metric code to its quantized kernel; NONE if it has none. L1 has no
+// precomputable per-vector reduction, so it never gets one. The list lives
+// here, next to the metric codes, so adding a metric means touching one place.
+inline QuantizedMetric quantized_metric_for(double metric) {
+  if (metric == static_cast<double>(DistMetric::L2_SQUARED))
+    return QuantizedMetric::L2_SQUARED;
+  if (metric == static_cast<double>(DistMetric::COSINE))
+    return QuantizedMetric::COSINE;
+  if (metric == static_cast<double>(DistMetric::NEGATIVE_INNER_PRODUCT))
+    return QuantizedMetric::NEGATIVE_INNER_PRODUCT;
+  return QuantizedMetric::NONE;
+}
+
+// Whether this metric has a quantized kernel, and so whether an index on it
+// can attach a vector cache.
 inline bool has_quantized_kernel(double metric) {
-  return metric == static_cast<double>(DistMetric::L2_SQUARED);
+  return quantized_metric_for(metric) != QuantizedMetric::NONE;
 }
 
 }  // namespace svector::native
