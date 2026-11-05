@@ -137,6 +137,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <mutex>
 #include <vector>
@@ -163,6 +164,39 @@ public:
   // The generation insert() checks for vid. Read it BEFORE reading the
   // vector record whose floats will be passed to insert().
   uint64_t fill_generation(VID vid) const;
+
+  // As get(), but counts neither a hit nor a miss. For a look-ahead that
+  // finds an entry ahead of the comparison that uses it: that comparison
+  // counts the hit (count_hit()), or looks the vid up with get() if peek()
+  // missed, so counting here would count the lookup twice.
+  const quant::QData *peek(VID vid, TrxRef &trx_ref);
+
+  // Counts the hit get() would have counted, for a caller that uses an entry
+  // peek() returned instead of looking it up again.
+  void count_hit() const;
+
+  // Starts loading vid's index bucket into the CPU cache without reading it,
+  // so a get() or peek() of vid shortly after does not wait on memory. Issued
+  // for every candidate of a batch at once, the bucket misses overlap instead
+  // of being paid one after another.
+  void prefetch_bucket(VID vid) const {
+    if (m_capacity == 0) return;
+    __builtin_prefetch(&m_index[static_cast<size_t>(mix(vid.value) &
+                                                    m_index_mask)]);
+  }
+
+  // Starts loading every cache line of entry q, which peek() or get()
+  // returned. The whole entry, not just its first line: the kernel reads it
+  // end to end straight away, before a hardware prefetcher would have seen
+  // enough of the stream to run ahead of it.
+  void prefetch_entry(const quant::QData *q) const {
+    constexpr uintptr_t kLine = 64;
+    const auto begin = reinterpret_cast<uintptr_t>(q) & ~(kLine - 1);
+    const auto end = reinterpret_cast<uintptr_t>(q) + m_entry_bytes;
+    for (uintptr_t p = begin; p < end; p += kLine) {
+      __builtin_prefetch(reinterpret_cast<const void *>(p));
+    }
+  }
 
   // Quantize `dim` floats at `src` and make the result resident for vid,
   // written by trx_ref, returning the entry. The vector must not be delete
