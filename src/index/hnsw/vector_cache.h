@@ -158,6 +158,11 @@ public:
 
   using TrxRef = vsql::preview_storage::Segment::TrxRef;
 
+  // Takes its resident entries off the cache_bytes gauge, which counts every
+  // live cache. The SDK destroys an index's store, and with it this cache,
+  // after the index is dropped.
+  ~VectorCache();
+
   // Look up vid. Returns the resident QData and sets trx_ref to the
   // transaction that wrote the vector, or returns nullptr on a miss.
   const quant::QData *get(VID vid, TrxRef &trx_ref);
