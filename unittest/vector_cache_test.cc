@@ -425,9 +425,9 @@ void test_destroyed_cache_leaves_resident_bytes() {
   {
     VectorCache c = make_cache(4);
     const std::vector<float> a = vec(1), b = vec(2), d = vec(3);
-    c.insert(vid(10), a.data());
-    c.insert(vid(11), b.data());
-    c.insert(vid(12), d.data());
+    c.insert(vid(10), a.data(), kTrx, c.fill_generation(vid(10)));
+    c.insert(vid(11), b.data(), kTrx, c.fill_generation(vid(11)));
+    c.insert(vid(12), d.data(), kTrx, c.fill_generation(vid(12)));
     // One retired entry: the gauge already dropped it, so destruction must
     // subtract only what is still resident.
     c.invalidate(vid(11));
@@ -462,7 +462,7 @@ void test_budget_is_committed_only_as_filled() {
   const size_t budget = size_t{256} * 1024 * 1024;
   VectorCache c(budget, kDim, padded);
   const std::vector<float> a = vec(1);
-  const svector::quant::QData *first = c.insert(vid(10), a.data());
+  const svector::quant::QData *first = c.insert(vid(10), a.data(), kTrx, c.fill_generation(vid(10)));
   assert(first != nullptr);
   assert(page_resident(first));
 
