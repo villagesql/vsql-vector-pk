@@ -1115,9 +1115,13 @@ bool fetch(Index::Cursor cursor, IndexScanKey::KeyPartRef *key_ref,
   auto &pkey = c->current_pkey();
   if (c->store()->read_pkey(node->nid, pkey, err, err_len))
     return true;
+  // The server reads a null data pointer as SQL NULL, and an empty vector's
+  // data() may be null, so an empty part points at a static empty value.
+  static const unsigned char kEmpty[] = "";
   for (size_t i = 0; i < pkey.size(); ++i)
     pkey_columns[i] = IndexScanKey::KeyPartData{
-        pkey[i].data(), static_cast<uint32_t>(pkey[i].size())};
+        pkey[i].empty() ? kEmpty : pkey[i].data(),
+        static_cast<uint32_t>(pkey[i].size())};
   return false;
 }
 

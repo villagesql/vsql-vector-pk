@@ -1,0 +1,45 @@
+# KNN over an HNSW index on a table whose primary key has an empty part: an
+# empty VARCHAR, alone and in a composite key. The scan returns each row's
+# primary key to the server, and an empty part must reach it as a zero-length
+# value, not as NULL, or the row lookup finds nothing and the row is lost.
+
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_vector;
+
+--echo #
+--echo # Single-column primary key with an empty value
+--echo #
+CREATE TABLE t1 (k VARCHAR(20) NOT NULL PRIMARY KEY, vec SVECTOR(4) NOT NULL,
+                 INDEX idx_vec (vec) USING EXTENDED(hnsw));
+INSERT INTO t1 VALUES ('a', '[1,2,3,4]'), ('', '[9,1,2,3]'), ('b', '[4,3,2,1]');
+
+--echo # The row with the empty key is the nearest to its own vector
+SELECT CONCAT('[', k, ']') AS k FROM t1
+ORDER BY L2_DISTANCE(vec, '[9,1,2,3]') LIMIT 1;
+--echo # All three rows, through the index and without it
+--sorted_result
+SELECT CONCAT('[', k, ']') AS k FROM t1
+ORDER BY L2_DISTANCE(vec, '[1,2,3,4]') LIMIT 3;
+--sorted_result
+SELECT CONCAT('[', k, ']') AS k FROM t1 IGNORE INDEX (idx_vec)
+ORDER BY L2_DISTANCE(vec, '[1,2,3,4]') LIMIT 3;
+DROP TABLE t1;
+
+--echo #
+--echo # Composite primary key with an empty first part
+--echo #
+CREATE TABLE t2 (k VARCHAR(20) NOT NULL, n INT NOT NULL, vec SVECTOR(4) NOT NULL,
+                 PRIMARY KEY (k, n), INDEX idx_vec (vec) USING EXTENDED(hnsw));
+INSERT INTO t2 VALUES ('a', 1, '[1,2,3,4]'), ('', 2, '[9,1,2,3]'),
+                      ('', 3, '[4,3,2,1]');
+SELECT n FROM t2 ORDER BY L2_DISTANCE(vec, '[9,1,2,3]') LIMIT 1;
+--sorted_result
+SELECT n FROM t2 ORDER BY L2_DISTANCE(vec, '[1,2,3,4]') LIMIT 3;
+--sorted_result
+SELECT n FROM t2 IGNORE INDEX (idx_vec)
+ORDER BY L2_DISTANCE(vec, '[1,2,3,4]') LIMIT 3;
+DROP TABLE t2;
+
+UNINSTALL EXTENSION vsql_vector;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;
