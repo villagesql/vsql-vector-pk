@@ -612,9 +612,9 @@ bool IndexStore::read_pkey(NID nid,
       Column::Data col_data;
       Column::Data rowid_prefix;
       Segment::TrxRef trx_ref;
-      bool delete_marked = false;
+      Segment::TrxRef delete_trx_ref;
       failed = pk_store.fetch(mtr, entry.pk_spill_ref, /*for_update=*/false,
-                              col_data, rowid_prefix, trx_ref, delete_marked,
+                              col_data, rowid_prefix, trx_ref, delete_trx_ref,
                               err, err_len);
       if (!failed)
         m_pk_layout.unpack(col_data.data, out_parts);
@@ -1047,8 +1047,7 @@ bool begin(StorageCtx *ctx, const Index &index, MtrCtx::Ref /*mctx*/,
            char *err, uint32_t err_len) {
   // The only capability this index registers is KNN (see vector.cc), so the
   // server never issues a Point/Range scan against it.
-  assert(scan_desc.is_knn());
-  assert(scan_desc.num_keys() == 1 && scan_desc[0].is_knn());
+  assert(scan_desc.num_keys() == 1);
 
   IndexGraph graph(*ctx->user(), index, Segment::TrxRef{},
                    index.get_max_col_len(VECTOR_KEY_POS),
@@ -1093,7 +1092,7 @@ bool fetch(Index::Cursor cursor, IndexScanKey::KeyPartRef *key_ref,
            Column::Ref *col_refs,
            IndexScanKey::KeyPartData * /*key_columns*/,
            IndexScanKey::KeyPartData *pkey_columns, Segment::TrxRef *trx_ref,
-           bool *delete_mark, char *err, uint32_t err_len) {
+           char *err, uint32_t err_len) {
   auto *c = static_cast<Cursor *>(cursor);
   const Node *node = c->current();
   assert(node != nullptr);
@@ -1102,11 +1101,9 @@ bool fetch(Index::Cursor cursor, IndexScanKey::KeyPartRef *key_ref,
   // pkey_columns below and does not look the entry up by key_ref.
   *key_ref = static_cast<IndexScanKey::KeyPartRef>(node->nid.value);
 
-  // Entries carry no writing transaction or delete mark. Plain reads check
-  // visibility on the clustered row; READ COMMITTED locking reads keep a hit
-  // only if the row's DB_TRX_ID equals trx_ref, so they return no rows.
+  // Entries report no writing transaction. Plain reads check visibility on the
+  // clustered row; locking reads lock it and then ask validate().
   *trx_ref = 0;
-  *delete_mark = false;
 
   // vid is the vector's own stable column reference.
   col_refs[VECTOR_KEY_POS] = static_cast<Column::Ref>(node->vid.value);
@@ -1121,6 +1118,14 @@ bool fetch(Index::Cursor cursor, IndexScanKey::KeyPartRef *key_ref,
   for (size_t i = 0; i < pkey.size(); ++i)
     pkey_columns[i] = IndexScanKey::KeyPartData{
         pkey[i].data(), static_cast<uint32_t>(pkey[i].size())};
+  return false;
+}
+
+bool validate(Index::Cursor /*cursor*/, Segment::TrxRef /*trx_ref*/,
+              bool *valid, char * /*err*/, uint32_t /*err_len*/) {
+  // TODO(villagesql-indexing): confirm that the entry still exists, was
+  // created by trx_ref and is not marked as deleted.
+  *valid = true;
   return false;
 }
 
