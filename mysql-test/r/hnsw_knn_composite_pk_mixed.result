@@ -56,7 +56,7 @@ EXPLAIN FORMAT=TREE
 SELECT tag FROM docs ORDER BY L2_DISTANCE(vec, '[5.0, 6.0, 7.0, 8.0]') LIMIT 1;
 EXPLAIN
 -> Limit: 1 row(s)  (cost=# rows=#)
-    -> Custom index distance scan on idx_vec  (cost=# rows=#)
+    -> Index KNN scan on docs using idx_vec (vec <-> '[5,6,7,8]'), limit 1  (cost=# rows=#)
 
 # KNN whose query vector is exactly row 'two' ([5,6,7,8]) resolves to that
 # row: the whole composite key round-trips through the packed reference.
