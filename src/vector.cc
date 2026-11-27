@@ -710,23 +710,26 @@ static auto COLUMN_STORE = ColumnStoreCapability().column_store(kSVectorStorageI
 // ============================================================================
 
 static constexpr const char kHNSWIndexName[] = "hnsw";
-static constexpr const char kHNSWProfileL1[] = "hnsw_l1";
-static constexpr const char kHNSWProfileL2[] = "hnsw_l2";
-static constexpr const char kHNSWProfileCosine[] = "hnsw_cosine";
-static constexpr const char kHNSWProfileInnerProduct[] = "hnsw_inner_product";
+// Profile names come from distance_registry.h (native::kProfile*), the single
+// owner of the profile<->kernel correspondence that the index resolver
+// (native::dist_for_profile) also uses, so a rename cannot drift between the
+// two sides.
+static constexpr const char *kHNSWProfileL1 = native::kProfileL1;
+static constexpr const char *kHNSWProfileL2 = native::kProfileL2;
+static constexpr const char *kHNSWProfileCosine = native::kProfileCosine;
+static constexpr const char *kHNSWProfileInnerProduct =
+    native::kProfileInnerProduct;
 
-// Helper-function names bound to the HNSW profiles. The names that map to a
-// native kernel come from distance_registry.h (native::kDist*) -- the single
-// owner of the name<->kernel correspondence, which the index resolver
-// (native::dist_for_name) also uses -- so a rename cannot drift between the two
-// sides. l2_distance is SQL-only (the sqrt variant), so it has no native-kernel
-// entry and is named here.
-static constexpr const char *kHNSWFuncL1Distance = native::kDistL1;
+// Helper-function names bound to the HNSW profiles. The index computes each
+// profile's distance with the native kernel its profile name maps to (see
+// distance_registry.h), so these names are not used to find a kernel.
+static constexpr const char kHNSWFuncL1Distance[] = "l1_distance";
 static constexpr const char kHNSWFuncL2Distance[] = "l2_distance";
-static constexpr const char *kHNSWFuncCosineDistance = native::kDistCosine;
-static constexpr const char *kHNSWFuncNegativeInnerProduct =
-    native::kDistNegativeInnerProduct;
-static constexpr const char *kHNSWFuncL2SquaredDistance = native::kDistL2Squared;
+static constexpr const char kHNSWFuncCosineDistance[] = "cosine_distance";
+static constexpr const char kHNSWFuncNegativeInnerProduct[] =
+    "negative_inner_product";
+static constexpr const char kHNSWFuncL2SquaredDistance[] =
+    "l2_squared_distance";
 
 // clang-format off
 static constexpr auto HNSW_INDEX_TYPE =
@@ -795,8 +798,7 @@ static constexpr auto HNSW_NEG_IP_FN =
         .deterministic()
         .build();
 
-// Graph helpers, named for their native kernels (see helper_fn_name in
-// graph.cc). with_helper() accepts only make_index_function() descriptors.
+// Graph helpers. with_helper() accepts only make_index_function() descriptors.
 static constexpr auto HNSW_L1_HELPER_FN =
     make_index_function<&svector_distance_l1>(kHNSWFuncL1Distance)
         .returns(vsql::REAL)

@@ -58,19 +58,19 @@ class DistanceEvaluator {
 public:
   using NativeDistFn = native::DistFn;
 
-  // helper_name is the distance helper the profile bound at fn_id 1 (the caller
-  // reads it from the server and passes it in); the evaluator maps it to a
-  // native kernel via distance_registry.h. An unknown name leaves the evaluator
-  // unresolved -- eval() then reports it, naming the offending helper. buf_size
-  // is the raw maximum value length; the two scratch buffers are sized to it
-  // (>= the decoded float length). prefix is the storage-ref header stripped
-  // off each value before its floats.
-  DistanceEvaluator(const char *helper_name, size_t buf_size, uint32_t prefix)
-      : m_fn(native::dist_for_name(helper_name)), m_prefix(prefix),
+  // profile_name is the name of the profile bound to the vector column (the
+  // caller reads it from the server and passes it in); the evaluator maps it to
+  // a native kernel via distance_registry.h. An unknown name leaves the
+  // evaluator unresolved -- eval() then reports it, naming the offending
+  // profile. buf_size is the raw maximum value length; the two scratch buffers
+  // are sized to it (>= the decoded float length). prefix is the storage-ref
+  // header stripped off each value before its floats.
+  DistanceEvaluator(const char *profile_name, size_t buf_size, uint32_t prefix)
+      : m_fn(native::dist_for_profile(profile_name)), m_prefix(prefix),
         m_scratch_a(buf_size), m_scratch_b(buf_size) {
-    if (m_fn == nullptr && helper_name != nullptr) {
+    if (m_fn == nullptr && profile_name != nullptr) {
       // Keep the name for eval()'s error; the buffer is small and fixed.
-      std::strncpy(m_helper_name, helper_name, sizeof(m_helper_name) - 1);
+      std::strncpy(m_profile_name, profile_name, sizeof(m_profile_name) - 1);
     }
   }
 
@@ -147,8 +147,8 @@ public:
 private:
   bool unresolved(std::span<char> err) const {
     snprintf(err.data(), err.size(),
-             "HNSW: distance: unresolved distance function (helper '%s')",
-             m_helper_name);
+             "HNSW: distance: unresolved distance function (profile '%s')",
+             m_profile_name);
     return true;
   }
 
@@ -195,9 +195,9 @@ private:
   const unsigned char *m_a_src = nullptr;
   const float *m_a_floats = nullptr;
   uint32_t m_a_dim = 0;
-  // The bound helper name, kept only when it did not resolve, for eval()'s
-  // error message. Same 64-byte cap the server name lookup uses.
-  char m_helper_name[64] = {};
+  // The bound profile's name, kept only when it did not resolve, for eval()'s
+  // error message.
+  char m_profile_name[64] = {};
 };
 
 } // namespace svector::hnsw

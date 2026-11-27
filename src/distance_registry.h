@@ -28,41 +28,40 @@
 
 #include "native_vector.h"
 
-// The single owner of the distance metric NAME <-> KERNEL correspondence.
+// The single owner of the HNSW profile <-> distance KERNEL correspondence.
 //
-// One name string per metric, and one map from name to the matching kernel in
+// One name per HNSW profile, and one map from name to the matching kernel in
 // native_vector.h. Both sides of the extension bind against these symbols:
-//   - SVECTOR function/index registration (vector.cc) names its helper
-//     functions with kDist*, and
-//   - index code resolves a bound helper's name back to its kernel via
-//     dist_for_name().
+//   - index registration (vector.cc) names each HNSW profile with kProfile*,
+//     and
+//   - index code reads the name of the profile bound to the vector column
+//     (Index::profile_name()) and maps it to its kernel via dist_for_profile().
 // Keeping both on these symbols means a rename can never silently mismatch the
-// two. This lives in its own file (not native_vector.h) so the kernels stay
-// pure math and the name policy has one obvious home.
+// two.
+// This lives in its own file (not native_vector.h) so the kernels stay pure
+// math and the profile policy has one obvious home.
 namespace svector::native {
 
 // The kernels over dim floats at each operand (the native_vector.h form that
 // can read stored bytes in place).
 using DistFn = double (*)(const float *, const float *, uint32_t);
 
-inline constexpr const char kDistL1[] = "l1_distance";
-inline constexpr const char kDistL2Squared[] = "l2_squared_distance";
-inline constexpr const char kDistCosine[] = "cosine_distance";
-inline constexpr const char kDistNegativeInnerProduct[] =
-    "negative_inner_product";
+inline constexpr const char kProfileL1[] = "hnsw_l1";
+inline constexpr const char kProfileL2[] = "hnsw_l2";
+inline constexpr const char kProfileCosine[] = "hnsw_cosine";
+inline constexpr const char kProfileInnerProduct[] = "hnsw_inner_product";
 
-// Map a metric name to its kernel; nullptr if the name is unknown.
+// Map a profile name to its kernel; nullptr if the name is unknown.
 //
-// The raw inner product has no entry: it is a similarity (higher = more
-// similar), and a graph built with it as its distance links each vector to
-// the ones pointing away from it. An inner-product index is built and searched
-// with the negated form, which orders like a distance.
-inline DistFn dist_for_name(const char *name) {
+// The inner-product profile maps to the negated inner product: the raw inner
+// product is a similarity (higher = more similar), and a graph built with it
+// as its distance links each vector to the ones pointing away from it.
+inline DistFn dist_for_profile(const char *name) {
   if (name == nullptr) return nullptr;
-  if (std::strcmp(name, kDistL2Squared) == 0) return &dist_squared_l2;
-  if (std::strcmp(name, kDistL1) == 0) return &dist_l1;
-  if (std::strcmp(name, kDistCosine) == 0) return &dist_cosine;
-  if (std::strcmp(name, kDistNegativeInnerProduct) == 0)
+  if (std::strcmp(name, kProfileL2) == 0) return &dist_squared_l2;
+  if (std::strcmp(name, kProfileL1) == 0) return &dist_l1;
+  if (std::strcmp(name, kProfileCosine) == 0) return &dist_cosine;
+  if (std::strcmp(name, kProfileInnerProduct) == 0)
     return &dist_negative_inner_product;
   return nullptr;
 }
