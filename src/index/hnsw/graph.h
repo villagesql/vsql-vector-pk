@@ -459,12 +459,6 @@ private:
   bool debug_check_level(const Node &node, LevelId level) const;
 #endif // NDEBUG
 
-  // Read the profile's bound distance-helper name from the server, to hand to
-  // the DistanceEvaluator (which maps it to a native kernel itself). Returns an
-  // empty name on a server error, having written the error buffer. Used once,
-  // to construct m_dist.
-  std::array<char, 64> fetch_distance_helper_name();
-
   // The single distance computation both public distance() overloads end at,
   // once each of their operands has been resolved to the vector data it names.
   // Delegates to m_dist; kept as a member so the overloads and their buffer
@@ -604,7 +598,7 @@ private:
   Segment::TrxRef m_trx_ref;
   GraphContext m_ctx;
   // Owns the resolved native kernel and the decode scratch/reuse for the leaf
-  // distance(). Constructed once from resolve_distance_fn(); see
+  // distance(). Constructed once from the bound profile's name; see
   // distance_evaluator.h.
   DistanceEvaluator m_dist;
   // Decoded vectors of the graph nodes this call has compared; see

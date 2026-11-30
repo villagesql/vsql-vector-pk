@@ -152,8 +152,8 @@ struct ColumnStore {
   // (caller intends to modify the record), SHARED otherwise.
   bool fetch(MtrCtx::Ref mctx, Column::Ref col_ref, bool for_update,
              Column::Data &col_data, Column::Data &rowid_prefix,
-             Segment::TrxRef &trx_ref, bool &delete_marked, char *error_msg,
-             uint32_t error_msg_len);
+             Segment::TrxRef &trx_ref, Segment::TrxRef &delete_trx_ref,
+             char *error_msg, uint32_t error_msg_len);
 
   // Overwrites one or more fixed-size chunks of the record's column data,
   // leaving the rest of the record (including trx_ref) untouched.
@@ -172,6 +172,14 @@ struct ColumnStore {
 
   bool purge(MtrCtx::Ref mctx, Segment::TrxRef trx_ref, Column::Ref col_ref,
              char *error_msg, uint32_t error_msg_len);
+
+  // Reports whether purge() with the same trx_ref would remove the record:
+  // purgeable is false if the slot is already free or its stored trx ref
+  // doesn't match trx_ref (see DataPage::is_purgeable). Neither is an error.
+  // Takes only an S latch and modifies nothing.
+  bool is_purgeable(MtrCtx::Ref mctx, Segment::TrxRef trx_ref,
+                    Column::Ref col_ref, bool &purgeable, char *error_msg,
+                    uint32_t error_msg_len);
 
   // Overwrites this store's metadata in the root page in place. metadata
   // must be the same length as the metadata this store was created/loaded
@@ -268,7 +276,7 @@ class ColumnStorage {
 
    static bool select(Ctx *storage, MtrCtx::Ref mctx, Column::Ref col_ref,
                       Column::Data *col_data, Column::Data *rowid_prefix,
-                      Segment::TrxRef *trx_ref, bool *delete_marked,
+                      Segment::TrxRef *trx_ref, Segment::TrxRef *delete_trx_ref,
                       char *error_msg, uint32_t error_msg_len);
 
    static bool mark_delete(Ctx *storage, MtrCtx::Ref mctx,

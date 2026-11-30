@@ -55,6 +55,7 @@ using vsql::RealResult;
 using vsql::ResolvedTypeParams;
 using vsql::Span;
 using vsql::StringResult;
+using vsql::preview_index_builder::FunctionKind;
 using vsql::preview_index_builder::Index;
 using vsql::preview_index_builder::IndexProfileCapability;
 using vsql::preview_index_builder::IndexTypeCapability;
@@ -66,6 +67,7 @@ using vsql::preview_storage_builder::make_column_store;
 using vsql::preview_storage_builder::StorageCapability;
 
 using svector::hnsw::DISTANCE_HELPER_FN_ID;
+using svector::hnsw::METRIC_HELPER_FN_ID;
 using svector::hnsw::DISTANCE_PROFILE_FN_ID;
 
 namespace native = svector::native;
@@ -709,23 +711,24 @@ static auto COLUMN_STORE = ColumnStoreCapability().column_store(kSVectorStorageI
 // ============================================================================
 
 static constexpr const char kHNSWIndexName[] = "hnsw";
-static constexpr const char kHNSWProfileL1[] = "hnsw_l1";
-static constexpr const char kHNSWProfileL2[] = "hnsw_l2";
-static constexpr const char kHNSWProfileCosine[] = "hnsw_cosine";
-static constexpr const char kHNSWProfileInnerProduct[] = "hnsw_inner_product";
+// Profile names come from distance_registry.h (native::kProfile*), which also
+// owns the metric codes the index maps to a native kernel.
+static constexpr const char *kHNSWProfileL1 = native::kProfileL1;
+static constexpr const char *kHNSWProfileL2 = native::kProfileL2;
+static constexpr const char *kHNSWProfileCosine = native::kProfileCosine;
+static constexpr const char *kHNSWProfileInnerProduct =
+    native::kProfileInnerProduct;
 
-// Helper-function names bound to the HNSW profiles. The names that map to a
-// native kernel come from distance_registry.h (native::kDist*) -- the single
-// owner of the name<->kernel correspondence, which the index resolver
-// (native::dist_for_name) also uses -- so a rename cannot drift between the two
-// sides. l2_distance is SQL-only (the sqrt variant), so it has no native-kernel
-// entry and is named here.
-static constexpr const char *kHNSWFuncL1Distance = native::kDistL1;
+// Helper-function names bound to the HNSW profiles. The index computes each
+// profile's distance with the native kernel its metric helper's code maps to
+// (see distance_registry.h), so these names are not used to find a kernel.
+static constexpr const char kHNSWFuncL1Distance[] = "l1_distance";
 static constexpr const char kHNSWFuncL2Distance[] = "l2_distance";
-static constexpr const char *kHNSWFuncCosineDistance = native::kDistCosine;
-static constexpr const char *kHNSWFuncNegativeInnerProduct =
-    native::kDistNegativeInnerProduct;
-static constexpr const char *kHNSWFuncL2SquaredDistance = native::kDistL2Squared;
+static constexpr const char kHNSWFuncCosineDistance[] = "cosine_distance";
+static constexpr const char kHNSWFuncNegativeInnerProduct[] =
+    "negative_inner_product";
+static constexpr const char kHNSWFuncL2SquaredDistance[] =
+    "l2_squared_distance";
 
 // clang-format off
 static constexpr auto HNSW_INDEX_TYPE =
@@ -744,6 +747,7 @@ static constexpr auto HNSW_INDEX_TYPE =
             .begin<&svector::hnsw::begin>()
             .position<&svector::hnsw::position>()
             .fetch<&svector::hnsw::fetch>()
+            .validate<&svector::hnsw::validate>()
             .save<&svector::hnsw::save>()
             .restore<&svector::hnsw::restore>()
             .end<&svector::hnsw::end>()
@@ -758,7 +762,43 @@ static constexpr auto HNSW_INDEX_TYPE =
         .build();
 // clang-format on
 
-static const auto HNSW_L1_FN =
+// SQL-visible distance functions. Each is registered with the extension
+// (.func() below) and bound to its profile with with_function(), which matches
+// the ORDER BY expression to the profile.
+static constexpr auto HNSW_L1_FN =
+    vsql::make_func<&svector_distance_l1>("l1_distance")
+        .returns(vsql::REAL)
+        .param(SVECTOR)
+        .param(SVECTOR)
+        .deterministic()
+        .build();
+
+static constexpr auto HNSW_L2_FN =
+    vsql::make_func<&svector_distance_l2>(kHNSWFuncL2Distance)
+        .returns(vsql::REAL)
+        .param(SVECTOR)
+        .param(SVECTOR)
+        .deterministic()
+        .build();
+
+static constexpr auto HNSW_COSINE_FN =
+    vsql::make_func<&svector_distance_cosine>("cosine_distance")
+        .returns(vsql::REAL)
+        .param(SVECTOR)
+        .param(SVECTOR)
+        .deterministic()
+        .build();
+
+static constexpr auto HNSW_NEG_IP_FN =
+    vsql::make_func<&svector_negative_inner_product>("negative_inner_product")
+        .returns(vsql::REAL)
+        .param(SVECTOR)
+        .param(SVECTOR)
+        .deterministic()
+        .build();
+
+// Graph helpers. with_helper() accepts only make_index_function() descriptors.
+static constexpr auto HNSW_L1_HELPER_FN =
     make_index_function<&svector_distance_l1>(kHNSWFuncL1Distance)
         .returns(vsql::REAL)
         .param(SVECTOR)
@@ -766,15 +806,7 @@ static const auto HNSW_L1_FN =
         .deterministic()
         .build();
 
-static const auto HNSW_L2_FN =
-    make_index_function<&svector_distance_l2>(kHNSWFuncL2Distance)
-        .returns(vsql::REAL)
-        .param(SVECTOR)
-        .param(SVECTOR)
-        .deterministic()
-        .build();
-
-static const auto HNSW_L2_SQUARED_FN =
+static constexpr auto HNSW_L2_SQUARED_FN =
     make_index_function<&svector_distance_l2_squared>(
         kHNSWFuncL2SquaredDistance)
         .returns(vsql::REAL)
@@ -783,7 +815,7 @@ static const auto HNSW_L2_SQUARED_FN =
         .deterministic()
         .build();
 
-static const auto HNSW_COSINE_FN =
+static constexpr auto HNSW_COSINE_HELPER_FN =
     make_index_function<&svector_distance_cosine>(kHNSWFuncCosineDistance)
         .returns(vsql::REAL)
         .param(SVECTOR)
@@ -791,7 +823,7 @@ static const auto HNSW_COSINE_FN =
         .deterministic()
         .build();
 
-static const auto HNSW_IP_FN =
+static constexpr auto HNSW_NEG_IP_HELPER_FN =
     make_index_function<&svector_negative_inner_product>(
         kHNSWFuncNegativeInnerProduct)
         .returns(vsql::REAL)
@@ -800,12 +832,55 @@ static const auto HNSW_IP_FN =
         .deterministic()
         .build();
 
+// Metric helpers (METRIC_HELPER_FN_ID): each returns its profile's
+// native::DistMetric code, which the index maps to a native kernel. The value
+// argument is ignored; the index passes NULL.
+template <native::DistMetric Metric>
+static void hnsw_metric(CustomArgWith<SVectorParams> /*value*/,
+                        RealResult out) {
+  out.set(static_cast<double>(Metric));
+}
+
+static constexpr auto HNSW_METRIC_L1_FN =
+    make_index_function<&hnsw_metric<native::DistMetric::L1>>(
+        "hnsw_metric_l1")
+        .returns(vsql::REAL)
+        .param(SVECTOR)
+        .deterministic()
+        .build();
+
+static constexpr auto HNSW_METRIC_L2_SQUARED_FN =
+    make_index_function<&hnsw_metric<native::DistMetric::L2_SQUARED>>(
+        "hnsw_metric_l2_squared")
+        .returns(vsql::REAL)
+        .param(SVECTOR)
+        .deterministic()
+        .build();
+
+static constexpr auto HNSW_METRIC_COSINE_FN =
+    make_index_function<&hnsw_metric<native::DistMetric::COSINE>>(
+        "hnsw_metric_cosine")
+        .returns(vsql::REAL)
+        .param(SVECTOR)
+        .deterministic()
+        .build();
+
+static constexpr auto HNSW_METRIC_NEGATIVE_INNER_PRODUCT_FN =
+    make_index_function<
+        &hnsw_metric<native::DistMetric::NEGATIVE_INNER_PRODUCT>>(
+        "hnsw_metric_negative_inner_product")
+        .returns(vsql::REAL)
+        .param(SVECTOR)
+        .deterministic()
+        .build();
+
 static const auto HNSW_L1_PROFILE =
     make_index_profile(kHNSWProfileL1)
         .for_type(kSVectorTypeName)
         .using_index(kHNSWIndexName)
-        .with_function(DISTANCE_PROFILE_FN_ID, HNSW_L1_FN)
-        .with_helper(DISTANCE_HELPER_FN_ID, HNSW_L1_FN)
+        .with_function<HNSW_L1_FN>(DISTANCE_PROFILE_FN_ID, FunctionKind::Order)
+        .with_helper<HNSW_L1_HELPER_FN>(DISTANCE_HELPER_FN_ID)
+        .with_helper<HNSW_METRIC_L1_FN>(METRIC_HELPER_FN_ID)
         .ordering(Index::Ordering::ASC)
         .build();
 
@@ -813,8 +888,9 @@ static const auto HNSW_L2_PROFILE =
     make_index_profile(kHNSWProfileL2)
         .for_type(kSVectorTypeName)
         .using_index(kHNSWIndexName)
-        .with_function(DISTANCE_PROFILE_FN_ID, HNSW_L2_FN)
-        .with_helper(DISTANCE_HELPER_FN_ID, HNSW_L2_SQUARED_FN)
+        .with_function<HNSW_L2_FN>(DISTANCE_PROFILE_FN_ID, FunctionKind::Order)
+        .with_helper<HNSW_L2_SQUARED_FN>(DISTANCE_HELPER_FN_ID)
+        .with_helper<HNSW_METRIC_L2_SQUARED_FN>(METRIC_HELPER_FN_ID)
         .ordering(Index::Ordering::ASC)
         .default_for_type(true)
         .build();
@@ -823,8 +899,9 @@ static const auto HNSW_COSINE_PROFILE =
     make_index_profile(kHNSWProfileCosine)
         .for_type(kSVectorTypeName)
         .using_index(kHNSWIndexName)
-        .with_function(DISTANCE_PROFILE_FN_ID, HNSW_COSINE_FN)
-        .with_helper(DISTANCE_HELPER_FN_ID, HNSW_COSINE_FN)
+        .with_function<HNSW_COSINE_FN>(DISTANCE_PROFILE_FN_ID, FunctionKind::Order)
+        .with_helper<HNSW_COSINE_HELPER_FN>(DISTANCE_HELPER_FN_ID)
+        .with_helper<HNSW_METRIC_COSINE_FN>(METRIC_HELPER_FN_ID)
         .ordering(Index::Ordering::ASC)
         .build();
 
@@ -832,8 +909,10 @@ static const auto HNSW_IP_PROFILE =
     make_index_profile(kHNSWProfileInnerProduct)
         .for_type(kSVectorTypeName)
         .using_index(kHNSWIndexName)
-        .with_function(DISTANCE_PROFILE_FN_ID, HNSW_IP_FN)
-        .with_helper(DISTANCE_HELPER_FN_ID, HNSW_IP_FN)
+        .with_function<HNSW_NEG_IP_FN>(DISTANCE_PROFILE_FN_ID,
+                                       FunctionKind::Order)
+        .with_helper<HNSW_NEG_IP_HELPER_FN>(DISTANCE_HELPER_FN_ID)
+        .with_helper<HNSW_METRIC_NEGATIVE_INNER_PRODUCT_FN>(METRIC_HELPER_FN_ID)
         .ordering(Index::Ordering::ASC)
         .build();
 
@@ -929,35 +1008,14 @@ VEF_GENERATE_ENTRY_POINTS(
                   .build())
 
         // Vector distance functions (SQL)
-        .func(make_func<&svector_distance_l1>("l1_distance")
-                  .returns(REAL)
-                  .param(SVECTOR)
-                  .param(SVECTOR)
-                  .deterministic()
-                  .build())
-        .func(make_func<&svector_distance_l2>("l2_distance")
-                  .returns(REAL)
-                  .param(SVECTOR)
-                  .param(SVECTOR)
-                  .deterministic()
-                  .build())
-        .func(make_func<&svector_distance_cosine>("cosine_distance")
-                  .returns(REAL)
-                  .param(SVECTOR)
-                  .param(SVECTOR)
-                  .deterministic()
-                  .build())
+        .func(HNSW_L1_FN)
+        .func(HNSW_L2_FN)
+        .func(HNSW_COSINE_FN)
         .func(make_func<&svector_inner_product>("inner_product")
                   .returns(REAL)
                   .param(SVECTOR)
                   .param(SVECTOR)
                   .deterministic()
                   .build())
-        .func(make_func<&svector_negative_inner_product>(
-                  "negative_inner_product")
-                  .returns(REAL)
-                  .param(SVECTOR)
-                  .param(SVECTOR)
-                  .deterministic()
-                  .build())
+        .func(HNSW_NEG_IP_FN)
         .func(make_intrinsic_default<&svector_default>("vector_default")))

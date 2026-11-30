@@ -229,6 +229,13 @@ public:
   bool remove(MtrCtx::Ref mtr, StoreKind kind, NID nid, Segment::TrxRef trx_ref,
               char *err, uint32_t err_len);
 
+  // Reports whether remove() of the m_store record identified by nid with
+  // the same trx_ref would physically remove it. purgeable is false, without
+  // an error, if the record is already gone (purge re-attempted after a
+  // crash) or no longer carries trx_ref (slot reused by another trx).
+  bool is_purgeable(NID nid, Segment::TrxRef trx_ref, bool &purgeable,
+                    char *err, uint32_t err_len);
+
   // Marks or unmarks for deletion the m_store record identified by nid.
   // m_overflow records have no row of their own to be deleted with, so this
   // is never needed for them.
@@ -617,10 +624,16 @@ bool begin(StorageCtx *ctx, const Index &index, MtrCtx::Ref mctx,
 bool position(Index::Cursor cursor, Index::CursorOp op, bool *eof, char *err,
               uint32_t err_len);
 
-bool fetch(Index::Cursor cursor, Column::Ref *col_refs,
-           IndexScanKey::KeyPartData *key_columns,
-           IndexScanKey::KeyPartData *pkey_columns, char *err,
-           uint32_t err_len);
+bool fetch(Index::Cursor cursor, IndexScanKey::KeyPartRef *key_ref,
+           Column::Ref *col_refs, IndexScanKey::KeyPartData *key_columns,
+           IndexScanKey::KeyPartData *pkey_columns, Segment::TrxRef *trx_ref,
+           char *err, uint32_t err_len);
+
+// Called after the server locks the clustered record; sets *valid to whether
+// the entry is still current (exists, created by trx_ref, not delete-marked).
+// Returns true on error.
+bool validate(Index::Cursor cursor, Segment::TrxRef trx_ref, bool *valid,
+              char *err, uint32_t err_len);
 
 bool save(Index::Cursor cursor, char *err, uint32_t err_len);
 

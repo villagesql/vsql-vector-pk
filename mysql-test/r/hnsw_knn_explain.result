@@ -15,7 +15,7 @@ EXPLAIN FORMAT=TREE
 SELECT id FROM t ORDER BY L2_DISTANCE(v, '[1,2,3,4]') LIMIT 10;
 EXPLAIN
 -> Limit: 10 row(s)  (cost=0.75 rows=5)
-    -> Custom index distance scan on idx_v  (cost=0.75 rows=5)
+    -> Index KNN scan on t using idx_v (v <-> '[1,2,3,4]'), limit 10  (cost=0.75 rows=5)
 
 # --- Same plan via FORMAT=JSON (a distinct plan printer): the custom
 # --- distance scan reports access_type index_distance, no filesort. This
@@ -35,10 +35,16 @@ EXPLAIN
       "using_filesort": false,
       "table": {
         "table_name": "t",
-        "access_type": "index_distance",
+        "access_type": "knn_scan",
+        "key": "idx_v",
+        "used_key_parts": [
+          "v"
+        ],
+        "key_length": "26",
         "rows": #,
         "rows": #,
         "filtered": "100.00",
+        "using_knn_scan": "limit = 10",
         "cost_info": {
           "cost": "#",
           "cost": "#",

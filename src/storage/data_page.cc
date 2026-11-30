@@ -37,8 +37,8 @@ using vsql::preview_storage::Error;
 inline uint32_t bits_to_bytes_ceil(uint32_t bits) { return (bits + 7) >> 3; }
 
 void DataPage::init(Space::Ref space_ref, uint16_t col_len) {
-  // Calculate record size: transaction ref + column data
-  m_rec_size = TRX_REF_SIZE + col_len;
+  // Calculate record size: trx ref + delete trx ref + column data
+  m_rec_size = REC_HEADER_SIZE + col_len;
 
   // Calculate maximum number of records that can fit in the page
   // This requires an iterative approach since bitmap size depends on num_recs
@@ -514,10 +514,13 @@ void DataPage::insert(Page &data_page, MtrCtx::Ref mtr, Segment::TrxRef trx_ref,
 
   // Step 3: Calculate the record offset and write transaction reference
   Page::Offset rec_offset = get_record_offset(slot_index);
-  data_page.write_integer_8(rec_offset, trx_ref, mtr);
+  data_page.write_trx_id(rec_offset, trx_ref, mtr);
+
+  // The slot may hold a stale delete trx ref from a purged record.
+  data_page.clear_trx_id(rec_offset + DELETE_TRX_REF_OFF, mtr);
 
   // Step 4: Write column data (validated at function entry)
-  Page::Offset col_data_offset = rec_offset + TRX_REF_SIZE;
+  Page::Offset col_data_offset = rec_offset + REC_HEADER_SIZE;
   data_page.write_string(col_data_offset, col_data.data, col_data.length, mtr);
 
   // Step 5: Mark record as allocated
@@ -536,19 +539,18 @@ void DataPage::insert(Page &data_page, MtrCtx::Ref mtr, Segment::TrxRef trx_ref,
   col_ref = encode_column_ref(page_ref, slot_index);
 }
 
-bool DataPage::purge(Page &data_page, MtrCtx::Ref mtr, uint16_t slot_index,
-                     Segment::TrxRef trx_ref, bool &purged) {
-  assert(data_page.is_loaded(Page::Latch::EXCLUSIVE));
+bool DataPage::is_purgeable(Page &data_page, uint16_t slot_index,
+                            Segment::TrxRef trx_ref, bool &purgeable) const {
+  assert(data_page.is_loaded(Page::Latch::EXCLUSIVE) ||
+         data_page.is_loaded(Page::Latch::SHARED));
 
-  // Initialize output parameter
-  purged = false;
+  purgeable = false;
 
-  // Step 1: Validate slot index is within bounds
+  // Validate slot index is within bounds
   if (slot_index >= m_max_num_recs) {
     return true;
   }
 
-  // Step 2: Validate record state
   auto [delete_marked, is_free] = get_record_status(data_page, slot_index);
 
   if (is_free) {
@@ -557,22 +559,44 @@ bool DataPage::purge(Page &data_page, MtrCtx::Ref mtr, uint16_t slot_index,
     return false;
   }
 
-  // Step 3: Verify that the transaction reference matches
+  // Verify that the transaction reference matches. A delete marked record is
+  // purged by its deleting transaction; an unmarked one is an insert being
+  // rolled back, purged by its inserting transaction. A mismatch is not an
+  // error: the record was modified by another transaction and should not be
+  // purged by this one.
   Page::Offset rec_offset = get_record_offset(slot_index);
-  Segment::TrxRef stored_trx_ref = data_page.read_integer_8(rec_offset);
+  Segment::TrxRef stored_trx_ref = data_page.read_trx_id(
+      delete_marked ? rec_offset + DELETE_TRX_REF_OFF : rec_offset);
 
-  if (stored_trx_ref != trx_ref) {
-    // Transaction reference mismatch - do not purge
-    // This is not an error, just means the record was modified by another
-    // transaction and should not be purged by this transaction.
+  purgeable = (stored_trx_ref == trx_ref);
+  return false;
+}
+
+bool DataPage::purge(Page &data_page, MtrCtx::Ref mtr, uint16_t slot_index,
+                     Segment::TrxRef trx_ref, bool &purged) {
+  assert(data_page.is_loaded(Page::Latch::EXCLUSIVE));
+
+  // Initialize output parameter
+  purged = false;
+
+  // Steps 1-3: validate the slot, its state and the transaction reference.
+  bool purgeable = false;
+  if (is_purgeable(data_page, slot_index, trx_ref, purgeable)) {
+    return true;
+  }
+  if (!purgeable) {
     return false;
   }
 
-  // Step 4: Mark record as free (clears both FREE_BIT and DELETE_MARK_BIT)
-  if (!delete_marked) {
-    // Rollback path: purging a non-deleted slot.
-  }
+  Page::Offset rec_offset = get_record_offset(slot_index);
+
+  // Step 4: Mark record as free (clears both FREE_BIT and DELETE_MARK_BIT).
+  // An unmarked record here is the rollback path of an insert.
   set_record_free(data_page, slot_index, mtr);
+
+  // Empty both transaction refs of the freed slot.
+  data_page.clear_trx_id(rec_offset, mtr);
+  data_page.clear_trx_id(rec_offset + DELETE_TRX_REF_OFF, mtr);
 
   // Step 5: Increment the number of free records
   uint16_t num_free_recs = data_page.read_integer_2(NUM_FREE_RECS_OFF);

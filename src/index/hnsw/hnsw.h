@@ -53,6 +53,9 @@ enum ProfileFnId : uint32_t {
 
 enum HelperFnId : uint32_t {
   DISTANCE_HELPER_FN_ID = 1,
+  // Returns the profile's native::DistMetric code, which the index maps to a
+  // native kernel for DISTANCE_HELPER_FN_ID's metric.
+  METRIC_HELPER_FN_ID = 2,
 };
 
 // Fixed-size reusable scratch storage.

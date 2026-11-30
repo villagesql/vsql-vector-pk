@@ -15,7 +15,7 @@ EXPLAIN FORMAT=TREE
 SELECT id FROM t ORDER BY COSINE_DISTANCE(v, '[1,0,0,0]') LIMIT 10;
 EXPLAIN
 -> Limit: 10 row(s)  (cost=0.75 rows=5)
-    -> Custom index distance scan on idx_v  (cost=0.75 rows=5)
+    -> Index KNN scan on t using idx_v (v <-> '[1,0,0,0]'), limit 10  (cost=0.75 rows=5)
 
 # --- Result: nearest-first by angle -> 1, 2, 3, 4, 5 ---
 SELECT id FROM t ORDER BY COSINE_DISTANCE(v, '[1,0,0,0]') LIMIT 10;

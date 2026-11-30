@@ -24,45 +24,49 @@
 #ifndef VILLAGESQL_EXAMPLES_VSQL_SVECTOR_SRC_DISTANCE_REGISTRY_H
 #define VILLAGESQL_EXAMPLES_VSQL_SVECTOR_SRC_DISTANCE_REGISTRY_H
 
-#include <cstring>
-
 #include "native_vector.h"
 
-// The single owner of the distance metric NAME <-> KERNEL correspondence.
+// The single owner of the HNSW profile <-> distance KERNEL correspondence.
 //
-// One name string per metric, and one map from name to the matching kernel in
-// native_vector.h. Both sides of the extension bind against these symbols:
-//   - SVECTOR function/index registration (vector.cc) names its helper
-//     functions with kDist*, and
-//   - index code resolves a bound helper's name back to its kernel via
-//     dist_for_name().
-// Keeping both on these symbols means a rename can never silently mismatch the
-// two. This lives in its own file (not native_vector.h) so the kernels stay
-// pure math and the name policy has one obvious home.
+// One name and one metric code per HNSW profile, and one map from code to the
+// matching kernel in native_vector.h. Both sides of the extension bind against
+// these symbols:
+//   - index registration (vector.cc) names each HNSW profile with kProfile*,
+//     and gives it a metric helper returning its DistMetric code, and
+//   - index code calls the metric helper of the profile bound to the vector
+//     column and maps the code to its kernel via dist_for_metric().
+// This lives in its own file (not native_vector.h) so the kernels stay pure
+// math and the profile policy has one obvious home.
 namespace svector::native {
 
 // The kernels over dim floats at each operand (the native_vector.h form that
 // can read stored bytes in place).
 using DistFn = double (*)(const float *, const float *, uint32_t);
 
-inline constexpr const char kDistL1[] = "l1_distance";
-inline constexpr const char kDistL2Squared[] = "l2_squared_distance";
-inline constexpr const char kDistCosine[] = "cosine_distance";
-inline constexpr const char kDistNegativeInnerProduct[] =
-    "negative_inner_product";
+inline constexpr const char kProfileL1[] = "hnsw_l1";
+inline constexpr const char kProfileL2[] = "hnsw_l2";
+inline constexpr const char kProfileCosine[] = "hnsw_cosine";
+inline constexpr const char kProfileInnerProduct[] = "hnsw_inner_product";
 
-// Map a metric name to its kernel; nullptr if the name is unknown.
+// The code an HNSW profile's metric helper returns, as a REAL.
+enum class DistMetric : int {
+  L1 = 1,
+  L2_SQUARED = 2,
+  COSINE = 3,
+  NEGATIVE_INNER_PRODUCT = 4,
+};
+
+// Map a metric code to its kernel; nullptr if the code is unknown.
 //
-// The raw inner product has no entry: it is a similarity (higher = more
-// similar), and a graph built with it as its distance links each vector to
-// the ones pointing away from it. An inner-product index is built and searched
-// with the negated form, which orders like a distance.
-inline DistFn dist_for_name(const char *name) {
-  if (name == nullptr) return nullptr;
-  if (std::strcmp(name, kDistL2Squared) == 0) return &dist_squared_l2;
-  if (std::strcmp(name, kDistL1) == 0) return &dist_l1;
-  if (std::strcmp(name, kDistCosine) == 0) return &dist_cosine;
-  if (std::strcmp(name, kDistNegativeInnerProduct) == 0)
+// The inner-product profile uses the negated inner product: the raw inner
+// product is a similarity (higher = more similar), and a graph built with it
+// as its distance links each vector to the ones pointing away from it.
+inline DistFn dist_for_metric(double code) {
+  if (code == static_cast<double>(DistMetric::L2_SQUARED))
+    return &dist_squared_l2;
+  if (code == static_cast<double>(DistMetric::L1)) return &dist_l1;
+  if (code == static_cast<double>(DistMetric::COSINE)) return &dist_cosine;
+  if (code == static_cast<double>(DistMetric::NEGATIVE_INNER_PRODUCT))
     return &dist_negative_inner_product;
   return nullptr;
 }

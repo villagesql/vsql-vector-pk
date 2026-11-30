@@ -528,8 +528,9 @@ bool ColumnStore::insert(MtrCtx::Ref mctx, Segment::TrxRef trx_ref,
 
 bool ColumnStore::fetch(MtrCtx::Ref mctx, Column::Ref col_ref, bool for_update,
                         Column::Data &col_data, Column::Data &rowid_prefix,
-                        Segment::TrxRef &trx_ref, bool &delete_marked,
-                        char *error_msg, uint32_t error_msg_len) {
+                        Segment::TrxRef &trx_ref,
+                        Segment::TrxRef &delete_trx_ref, char *error_msg,
+                        uint32_t error_msg_len) {
   // Step 1: Decode column reference to get page and slot
   Page::Ref data_page_ref;
   uint16_t slot_index;
@@ -550,6 +551,7 @@ bool ColumnStore::fetch(MtrCtx::Ref mctx, Column::Ref col_ref, bool for_update,
   }
 
   // Step 4: Get record status (delete_marked and is_free)
+  bool delete_marked = false;
   bool is_free = true;
   std::tie(delete_marked, is_free) =
       m_data.get_record_status(data_page, slot_index);
@@ -563,10 +565,18 @@ bool ColumnStore::fetch(MtrCtx::Ref mctx, Column::Ref col_ref, bool for_update,
 
   // Step 5: Read transaction reference from record
   Page::Offset rec_offset = m_data.get_record_offset(slot_index);
-  trx_ref = data_page.read_integer_8(rec_offset);
+  trx_ref = data_page.read_trx_id(rec_offset);
+
+  // Report the deleting transaction, or EMPTY_TRX_ID if the record is not
+  // delete marked.
+  delete_trx_ref = Page::EMPTY_TRX_ID;
+  if (delete_marked) {
+    delete_trx_ref =
+        data_page.read_trx_id(rec_offset + DataPage::DELETE_TRX_REF_OFF);
+  }
 
   // Step 6: Set column data pointer to the column data in the page
-  Page::Offset col_data_offset = rec_offset + DataPage::TRX_REF_SIZE;
+  Page::Offset col_data_offset = rec_offset + DataPage::REC_HEADER_SIZE;
   col_data.data = data_page.get_data() + col_data_offset;
   col_data.length = m_root.get_column_size();
 
@@ -676,7 +686,7 @@ bool ColumnStore::update(MtrCtx::Ref mctx, Column::Ref col_ref,
   // contiguous byte range and is written with a single call, keeping the
   // number of redo log records down.
   Page::Offset col_offset =
-      m_data.get_record_offset(slot_index) + DataPage::TRX_REF_SIZE;
+      m_data.get_record_offset(slot_index) + DataPage::REC_HEADER_SIZE;
   for (size_t i = 0; i < chunk_ids.size();) {
     // Extend the run as long as the next index follows the current one.
     size_t end = i + 1;
@@ -718,18 +728,25 @@ bool ColumnStore::mark_delete(MtrCtx::Ref mctx, Segment::TrxRef trx_ref,
 
   // Step 4: Mark or unmark the record as deleted based on delete_mark parameter
   Page::Offset rec_offset = m_data.get_record_offset(slot_index);
-  Segment::TrxRef old_trx_ref = data_page.read_integer_8(rec_offset);
-  bool trx_id_match = (old_trx_ref == trx_ref);
+  Page::Offset del_trx_offset = rec_offset + DataPage::DELETE_TRX_REF_OFF;
+  Segment::TrxRef old_del_trx_ref = data_page.read_trx_id(del_trx_offset);
 
   if (delete_mark) {
     m_data.set_record_delete(data_page, slot_index, mtr);
-  } else {
-    m_data.set_record_undelete(data_page, slot_index, trx_id_match, mtr);
-  }
 
-  // Step 5: Update the transaction reference
-  if (!trx_id_match) {
-    data_page.write_integer_8(rec_offset, trx_ref, mtr);
+    // Step 5: Record the deleting transaction. The insert trx ref is kept.
+    if (old_del_trx_ref != trx_ref) {
+      data_page.write_trx_id(del_trx_offset, trx_ref, mtr);
+    }
+  } else {
+    // A re-attempt after a crash finds the delete trx ref already empty.
+    bool trx_match = (old_del_trx_ref == trx_ref) || (old_del_trx_ref == 0);
+    m_data.set_record_undelete(data_page, slot_index, trx_match, mtr);
+
+    // Step 5: Empty the delete trx ref.
+    if (old_del_trx_ref != 0) {
+      data_page.clear_trx_id(del_trx_offset, mtr);
+    }
   }
 
   return false;
@@ -812,6 +829,35 @@ bool ColumnStore::purge(MtrCtx::Ref mctx, Segment::TrxRef trx_ref,
   return false;
 }
 
+bool ColumnStore::is_purgeable(MtrCtx::Ref mctx, Segment::TrxRef trx_ref,
+                               Column::Ref col_ref, bool &purgeable,
+                               char *error_msg, uint32_t error_msg_len) {
+  purgeable = false;
+
+  Page::Ref data_page_ref;
+  uint16_t slot_index;
+  DataPage::decode_column_ref(col_ref, data_page_ref, slot_index);
+
+  auto mtr = static_cast<MtrCtx::Ref>(mctx);
+
+  Page data_page;
+  if (data_page.load(m_space_ref, data_page_ref, Page::Latch::SHARED, mtr) !=
+      Error::SUCCESS) {
+    fill_error("is_purgeable: failed to load data page", error_msg,
+               error_msg_len, false);
+    return true;
+  }
+
+  if (m_data.is_purgeable(data_page, slot_index, trx_ref, purgeable)) {
+    char info[64];
+    snprintf(info, sizeof(info), "is_purgeable: invalid slot %u on page %u",
+             slot_index, data_page_ref);
+    fill_error(info, error_msg, error_msg_len, true);
+    return true;
+  }
+  return false;
+}
+
 bool ColumnStore::update_metadata(MtrCtx::Ref mctx, std::string_view metadata,
                                   char *error_msg, uint32_t error_msg_len) {
   auto mtr = static_cast<MtrCtx::Ref>(mctx);
@@ -887,11 +933,12 @@ bool ColumnStorage::insert(Ctx *storage, MtrCtx::Ref mctx,
 
 bool ColumnStorage::select(Ctx *storage, MtrCtx::Ref mctx, Column::Ref col_ref,
                            Column::Data *col_data, Column::Data *rowid_prefix,
-                           Segment::TrxRef *trx_ref, bool *delete_marked,
-                           char *error_msg, uint32_t error_msg_len) {
+                           Segment::TrxRef *trx_ref,
+                           Segment::TrxRef *delete_trx_ref, char *error_msg,
+                           uint32_t error_msg_len) {
   return storage->user()->m_stores[0].fetch(
       mctx, col_ref, /*for_update=*/false, *col_data, *rowid_prefix, *trx_ref,
-      *delete_marked, error_msg, error_msg_len);
+      *delete_trx_ref, error_msg, error_msg_len);
 }
 
 bool ColumnStorage::mark_delete(Ctx *storage, MtrCtx::Ref mctx,

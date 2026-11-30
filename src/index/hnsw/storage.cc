@@ -432,9 +432,9 @@ bool LevelStore::fetch(MtrCtx::Ref mtr, NID id, bool for_update,
   Column::Data col_data;
   Column::Data rowid_prefix;
   Segment::TrxRef trx_ref;
-  bool delete_marked = false;
+  Segment::TrxRef delete_trx_ref;
   if (m_store.fetch(mtr, id.column_ref(), for_update, col_data, rowid_prefix,
-                    trx_ref, delete_marked, err, err_len))
+                    trx_ref, delete_trx_ref, err, err_len))
     return true;
 
   const auto *base = reinterpret_cast<const std::byte *>(col_data.data);
@@ -520,9 +520,9 @@ bool LevelStore::fetch(MtrCtx::Ref mtr, NID id, bool for_update,
   Column::Data col_data;
   Column::Data rowid_prefix;
   Segment::TrxRef trx_ref;
-  bool delete_marked = false;
+  Segment::TrxRef delete_trx_ref;
   if (m_overflow.fetch(mtr, id.column_ref(), for_update, col_data, rowid_prefix,
-                       trx_ref, delete_marked, err, err_len))
+                       trx_ref, delete_trx_ref, err, err_len))
     return true;
 
   const auto *base = reinterpret_cast<const std::byte *>(col_data.data);
@@ -612,9 +612,9 @@ bool IndexStore::read_pkey(NID nid,
       Column::Data col_data;
       Column::Data rowid_prefix;
       Segment::TrxRef trx_ref;
-      bool delete_marked = false;
+      Segment::TrxRef delete_trx_ref;
       failed = pk_store.fetch(mtr, entry.pk_spill_ref, /*for_update=*/false,
-                              col_data, rowid_prefix, trx_ref, delete_marked,
+                              col_data, rowid_prefix, trx_ref, delete_trx_ref,
                               err, err_len);
       if (!failed)
         m_pk_layout.unpack(col_data.data, out_parts);
@@ -923,6 +923,16 @@ bool create(StorageCtx *ctx, const Index &index, Space::Ref space_ref,
   return false;
 }
 
+bool LevelStore::is_purgeable(NID nid, Segment::TrxRef trx_ref, bool &purgeable,
+                              char *err, uint32_t err_len) {
+  MtrCtx mtr_ctx;
+  auto mtr = mtr_ctx.start();
+  bool failed = m_store.is_purgeable(mtr, trx_ref, nid.column_ref(), purgeable,
+                                     err, err_len);
+  mtr_ctx.commit();
+  return failed;
+}
+
 bool drop(StorageCtx *ctx, const Index & /*index*/, Segment::TrxRef trx_ref,
           char *err, uint32_t err_len) {
   return ctx->user()->drop(trx_ref, err, err_len);
@@ -1010,6 +1020,17 @@ bool purge(StorageCtx *ctx, const Index &index, Segment::TrxRef trx_ref,
     return true;
   assert(kind == StoreKind::Neighbour);
 
+  // Purge can be re-attempted (e.g. after a crash and restart), and the slot
+  // may since have been reused. Only proceed if the record is still there and
+  // carries trx_ref -- the same rule the final record removal applies --
+  // before resolve_owner() (which errors on a free slot) and before the graph
+  // is touched, so a record this purge doesn't own is never unlinked.
+  bool purgeable = false;
+  if (level_store->is_purgeable(nid, trx_ref, purgeable, err, err_len))
+    return true;
+  if (!purgeable)
+    return false;
+
   Node target;
   if (level_store->resolve_owner(nid, target, err, err_len))
     return true;
@@ -1026,8 +1047,7 @@ bool begin(StorageCtx *ctx, const Index &index, MtrCtx::Ref /*mctx*/,
            char *err, uint32_t err_len) {
   // The only capability this index registers is KNN (see vector.cc), so the
   // server never issues a Point/Range scan against it.
-  assert(scan_desc.is_knn());
-  assert(scan_desc.num_keys() == 1 && scan_desc[0].is_knn());
+  assert(scan_desc.num_keys() == 1);
 
   IndexGraph graph(*ctx->user(), index, Segment::TrxRef{},
                    index.get_max_col_len(VECTOR_KEY_POS),
@@ -1068,13 +1088,22 @@ bool position(Index::Cursor cursor, Index::CursorOp op, bool *eof,
   return false;
 }
 
-bool fetch(Index::Cursor cursor, Column::Ref *col_refs,
+bool fetch(Index::Cursor cursor, IndexScanKey::KeyPartRef *key_ref,
+           Column::Ref *col_refs,
            IndexScanKey::KeyPartData * /*key_columns*/,
-           IndexScanKey::KeyPartData *pkey_columns, char *err,
-           uint32_t err_len) {
+           IndexScanKey::KeyPartData *pkey_columns, Segment::TrxRef *trx_ref,
+           char *err, uint32_t err_len) {
   auto *c = static_cast<Cursor *>(cursor);
   const Node *node = c->current();
   assert(node != nullptr);
+
+  // The index declares HAS_ROW_REF, so the server resolves the row from
+  // pkey_columns below and does not look the entry up by key_ref.
+  *key_ref = static_cast<IndexScanKey::KeyPartRef>(node->nid.value);
+
+  // Entries report no writing transaction. Plain reads check visibility on the
+  // clustered row; locking reads lock it and then ask validate().
+  *trx_ref = 0;
 
   // vid is the vector's own stable column reference.
   col_refs[VECTOR_KEY_POS] = static_cast<Column::Ref>(node->vid.value);
@@ -1086,9 +1115,21 @@ bool fetch(Index::Cursor cursor, Column::Ref *col_refs,
   auto &pkey = c->current_pkey();
   if (c->store()->read_pkey(node->nid, pkey, err, err_len))
     return true;
+  // The server reads a null data pointer as SQL NULL, and an empty vector's
+  // data() may be null, so an empty part points at a static empty value.
+  static const unsigned char kEmpty[] = "";
   for (size_t i = 0; i < pkey.size(); ++i)
     pkey_columns[i] = IndexScanKey::KeyPartData{
-        pkey[i].data(), static_cast<uint32_t>(pkey[i].size())};
+        pkey[i].empty() ? kEmpty : pkey[i].data(),
+        static_cast<uint32_t>(pkey[i].size())};
+  return false;
+}
+
+bool validate(Index::Cursor /*cursor*/, Segment::TrxRef /*trx_ref*/,
+              bool *valid, char * /*err*/, uint32_t /*err_len*/) {
+  // TODO(villagesql-indexing): confirm that the entry still exists, was
+  // created by trx_ref and is not marked as deleted.
+  *valid = true;
   return false;
 }
 

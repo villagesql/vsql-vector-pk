@@ -56,24 +56,20 @@ GraphContext make_graph_context(IndexStore &store, size_t vector_buf_size,
                       LevelStore::max_update_chunks(M), err);
 }
 
-} // namespace
 
-std::array<char, 64> IndexGraph::fetch_distance_helper_name() {
-  // Read the name of the distance helper this index's profile bound (see the
-  // .with_helper(DISTANCE_HELPER_FN_ID, ...) registrations in vector.cc). That
-  // is all the server-facing part of distance resolution: DistanceEvaluator
-  // maps the name to a native kernel itself (via distance_registry.h) and
-  // reports an unknown name. On a server error, return an empty name -- the
-  // evaluator then stays unresolved and eval() reports it.
-  std::array<char, 64> name{};
-  if (m_index.helper_fn_name(VECTOR_KEY_POS, DISTANCE_HELPER_FN_ID, name.data(),
-                             name.size())) {
-    snprintf(get_err_buffer(), get_err_buffer_len(),
-             "HNSW: fetch_distance_helper_name: %s", m_index.get_error());
-    name[0] = '\0';
-  }
-  return name;
+// The native::DistMetric code from the metric helper of the profile bound to
+// the vector column (see the .with_helper(METRIC_HELPER_FN_ID, ...)
+// registrations in vector.cc). That is all the server-facing part of distance
+// resolution: DistanceEvaluator maps the code to a native kernel itself (via
+// distance_registry.h) and reports an unknown code. The helper ignores its
+// argument, so it is passed NULL; a failed call returns 0, which is no metric.
+double distance_metric(const Index &index) {
+  const Column::Data null_value{nullptr, 0};
+  double metric = 0;
+  index.helper(VECTOR_KEY_POS, METRIC_HELPER_FN_ID, &metric, null_value);
+  return metric;
 }
+} // namespace
 
 #ifndef NDEBUG
 bool IndexGraph::debug_check_level(const Node &node, LevelId level) const {
@@ -95,7 +91,7 @@ IndexGraph::IndexGraph(IndexStore &store, const Index &index,
                        std::span<char> err)
     : m_store(store), m_index(index), m_trx_ref(trx_ref),
       m_ctx(make_graph_context(store, vector_buf_size, err)),
-      m_dist(fetch_distance_helper_name().data(), vector_buf_size,
+      m_dist(distance_metric(index), vector_buf_size,
              IndexStore::KEY_REF_SIZE),
       m_vectors(vector_buf_size) {}
 

@@ -39,6 +39,7 @@ namespace {
 
 using svector::hnsw::Column;
 using svector::hnsw::DistanceEvaluator;
+using svector::native::DistMetric;
 
 constexpr uint32_t kPrefix = 8;
 constexpr uint32_t kDim = 37;
@@ -69,7 +70,7 @@ std::vector<float> make_vector(float seed) {
   return v;
 }
 
-double expected(const char *metric, const std::vector<float> &a,
+double expected(DistMetric metric, const std::vector<float> &a,
                 const std::vector<float> &b) {
   double l1 = 0, l2 = 0, dot = 0, na = 0, nb = 0;
   for (uint32_t i = 0; i < kDim; i++) {
@@ -80,12 +81,16 @@ double expected(const char *metric, const std::vector<float> &a,
     na += x * x;
     nb += y * y;
   }
-  if (std::strcmp(metric, svector::native::kDistL1) == 0)
+  switch (metric) {
+  case DistMetric::L1:
     return l1;
-  if (std::strcmp(metric, svector::native::kDistL2Squared) == 0)
+  case DistMetric::L2_SQUARED:
     return l2;
-  if (std::strcmp(metric, svector::native::kDistCosine) == 0)
+  case DistMetric::COSINE:
     return 1.0 - dot / (std::sqrt(na) * std::sqrt(nb));
+  case DistMetric::NEGATIVE_INNER_PRODUCT:
+    break;
+  }
   return -dot;
 }
 
@@ -93,27 +98,29 @@ bool close(double got, double want) {
   return std::fabs(got - want) <= 1e-4 * std::max(1.0, std::fabs(want));
 }
 
-constexpr const char *kMetrics[] = {
-    svector::native::kDistL1, svector::native::kDistL2Squared,
-    svector::native::kDistCosine,
-    svector::native::kDistNegativeInnerProduct};
+constexpr DistMetric kMetrics[] = {DistMetric::L1, DistMetric::L2_SQUARED,
+                                   DistMetric::COSINE,
+                                   DistMetric::NEGATIVE_INNER_PRODUCT};
+
+double code(DistMetric metric) { return static_cast<double>(metric); }
 
 // Aligned operands are read in place; operands shifted by 1 byte cannot be,
 // and take the decode path. All four combinations must agree.
 void test_in_place_and_decoded_agree() {
   const auto va = make_vector(0.5f);
   const auto vb = make_vector(2.0f);
-  for (const char *metric : kMetrics) {
+  for (DistMetric metric : kMetrics) {
     for (size_t shift_a : {0u, 1u}) {
       for (size_t shift_b : {0u, 1u}) {
         Stored a(va, shift_a);
         Stored b(vb, shift_b);
-        DistanceEvaluator eval(metric, kBufSize, kPrefix);
+        DistanceEvaluator eval(code(metric), kBufSize, kPrefix);
         char err[128] = {};
         double out = 0;
         assert(!eval.eval(a.data, b.data, out, err));
         if (!close(out, expected(metric, va, vb))) {
-          fprintf(stderr, "%s shift %zu/%zu: got %.9g want %.9g\n", metric,
+          fprintf(stderr, "%d shift %zu/%zu: got %.9g want %.9g\n",
+                  static_cast<int>(metric),
                   shift_a, shift_b, out, expected(metric, va, vb));
           assert(false);
         }
@@ -132,10 +139,10 @@ void test_fixed_operand_reuse() {
     Stored a(va, shift);
     Stored b(vb, shift);
     Stored c(vc, shift);
-    DistanceEvaluator eval(svector::native::kDistL2Squared, kBufSize, kPrefix);
+    DistanceEvaluator eval(code(DistMetric::L2_SQUARED), kBufSize, kPrefix);
     char err[128] = {};
     double out = 0;
-    const char *l2 = svector::native::kDistL2Squared;
+    const DistMetric l2 = DistMetric::L2_SQUARED;
     assert(!eval.eval(a.data, b.data, out, err));
     assert(close(out, expected(l2, va, vb)));
     assert(!eval.eval(a.data, c.data, out, err));
@@ -151,17 +158,16 @@ void test_errors() {
   char err[128] = {};
   double out = 0;
 
-  DistanceEvaluator unknown("no_such_distance", kBufSize, kPrefix);
+  DistanceEvaluator unknown(99, kBufSize, kPrefix);
   assert(!unknown.valid());
   assert(unknown.eval(a.data, a.data, out, err));
-  assert(std::strstr(err, "no_such_distance") != nullptr);
+  assert(std::strstr(err, "metric 99") != nullptr);
 
-  // The raw inner product is a similarity, not a graph distance, so it does
-  // not resolve: an inner-product index uses the negated form.
-  DistanceEvaluator raw_ip("inner_product", kBufSize, kPrefix);
-  assert(!raw_ip.valid());
+  // 0 is what a failed metric helper call returns.
+  DistanceEvaluator none(0, kBufSize, kPrefix);
+  assert(!none.valid());
 
-  DistanceEvaluator eval(svector::native::kDistL2Squared, kBufSize, kPrefix);
+  DistanceEvaluator eval(code(DistMetric::L2_SQUARED), kBufSize, kPrefix);
   // Dimensions differ.
   Stored shorter(std::vector<float>(va.begin(), va.end() - 1), 0);
   assert(eval.eval(a.data, shorter.data, out, err));
