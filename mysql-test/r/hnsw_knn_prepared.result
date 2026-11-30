@@ -121,13 +121,13 @@ SET @q = '[1,2,3,4]';
 EXECUTE s USING @q;
 EXPLAIN
 -> Limit: 3 row(s)  (cost=# rows=#)
-    -> Custom index distance scan on idx_v  (cost=# rows=#)
+    -> Index KNN scan on t using idx_v (v <-> '[1,2,3,4]'), limit 3  (cost=# rows=#)
 
 SET @q = '[9,9,9,9]';
 EXECUTE s USING @q;
 EXPLAIN
 -> Limit: 3 row(s)  (cost=# rows=#)
-    -> Custom index distance scan on idx_v  (cost=# rows=#)
+    -> Index KNN scan on t using idx_v (v <-> '[9,9,9,9]'), limit 3  (cost=# rows=#)
 
 DEALLOCATE PREPARE s;
 SET @q = NULL;

@@ -9,6 +9,11 @@
 #   Populated table: CREATE INDEX builds the index over the existing rows, which
 #     are then retrievable by a KNN query.
 #   Incremental path: index declared at CREATE TABLE, rows loaded by INSERT.
+#
+# CREATE INDEX on a table with rows needs villagesql-server#1695, which is not
+# on main; without it the server crashes in the populated-table CREATE INDEX.
+
+--source include/villagesql/not_implemented.inc
 
 SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_vector;

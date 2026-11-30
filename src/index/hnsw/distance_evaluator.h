@@ -58,21 +58,17 @@ class DistanceEvaluator {
 public:
   using NativeDistFn = native::DistFn;
 
-  // profile_name is the name of the profile bound to the vector column (the
-  // caller reads it from the server and passes it in); the evaluator maps it to
-  // a native kernel via distance_registry.h. An unknown name leaves the
-  // evaluator unresolved -- eval() then reports it, naming the offending
-  // profile. buf_size is the raw maximum value length; the two scratch buffers
-  // are sized to it (>= the decoded float length). prefix is the storage-ref
-  // header stripped off each value before its floats.
-  DistanceEvaluator(const char *profile_name, size_t buf_size, uint32_t prefix)
-      : m_fn(native::dist_for_profile(profile_name)), m_prefix(prefix),
-        m_scratch_a(buf_size), m_scratch_b(buf_size) {
-    if (m_fn == nullptr && profile_name != nullptr) {
-      // Keep the name for eval()'s error; the buffer is small and fixed.
-      std::strncpy(m_profile_name, profile_name, sizeof(m_profile_name) - 1);
-    }
-  }
+  // metric is the native::DistMetric code the metric helper of the profile
+  // bound to the vector column returned (the caller reads it from the server
+  // and passes it in); the evaluator maps it to a native kernel via
+  // distance_registry.h. An unknown code leaves the evaluator unresolved --
+  // eval() then reports it, naming the code. buf_size is the raw maximum value
+  // length; the two scratch buffers are sized to it (>= the decoded float
+  // length). prefix is the storage-ref header stripped off each value before
+  // its floats.
+  DistanceEvaluator(double metric, size_t buf_size, uint32_t prefix)
+      : m_fn(native::dist_for_metric(metric)), m_prefix(prefix),
+        m_scratch_a(buf_size), m_scratch_b(buf_size), m_metric(metric) {}
 
   bool valid() const { return m_fn != nullptr; }
 
@@ -147,8 +143,7 @@ public:
 private:
   bool unresolved(std::span<char> err) const {
     snprintf(err.data(), err.size(),
-             "HNSW: distance: unresolved distance function (profile '%s')",
-             m_profile_name);
+             "HNSW: distance: unresolved distance metric %g", m_metric);
     return true;
   }
 
@@ -195,9 +190,8 @@ private:
   const unsigned char *m_a_src = nullptr;
   const float *m_a_floats = nullptr;
   uint32_t m_a_dim = 0;
-  // The bound profile's name, kept only when it did not resolve, for eval()'s
-  // error message.
-  char m_profile_name[64] = {};
+  // The metric code, for eval()'s error message when it did not resolve.
+  double m_metric;
 };
 
 } // namespace svector::hnsw

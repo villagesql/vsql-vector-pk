@@ -67,6 +67,7 @@ using vsql::preview_storage_builder::make_column_store;
 using vsql::preview_storage_builder::StorageCapability;
 
 using svector::hnsw::DISTANCE_HELPER_FN_ID;
+using svector::hnsw::METRIC_HELPER_FN_ID;
 using svector::hnsw::DISTANCE_PROFILE_FN_ID;
 
 namespace native = svector::native;
@@ -710,10 +711,8 @@ static auto COLUMN_STORE = ColumnStoreCapability().column_store(kSVectorStorageI
 // ============================================================================
 
 static constexpr const char kHNSWIndexName[] = "hnsw";
-// Profile names come from distance_registry.h (native::kProfile*), the single
-// owner of the profile<->kernel correspondence that the index resolver
-// (native::dist_for_profile) also uses, so a rename cannot drift between the
-// two sides.
+// Profile names come from distance_registry.h (native::kProfile*), which also
+// owns the metric codes the index maps to a native kernel.
 static constexpr const char *kHNSWProfileL1 = native::kProfileL1;
 static constexpr const char *kHNSWProfileL2 = native::kProfileL2;
 static constexpr const char *kHNSWProfileCosine = native::kProfileCosine;
@@ -721,8 +720,8 @@ static constexpr const char *kHNSWProfileInnerProduct =
     native::kProfileInnerProduct;
 
 // Helper-function names bound to the HNSW profiles. The index computes each
-// profile's distance with the native kernel its profile name maps to (see
-// distance_registry.h), so these names are not used to find a kernel.
+// profile's distance with the native kernel its metric helper's code maps to
+// (see distance_registry.h), so these names are not used to find a kernel.
 static constexpr const char kHNSWFuncL1Distance[] = "l1_distance";
 static constexpr const char kHNSWFuncL2Distance[] = "l2_distance";
 static constexpr const char kHNSWFuncCosineDistance[] = "cosine_distance";
@@ -833,12 +832,55 @@ static constexpr auto HNSW_NEG_IP_HELPER_FN =
         .deterministic()
         .build();
 
+// Metric helpers (METRIC_HELPER_FN_ID): each returns its profile's
+// native::DistMetric code, which the index maps to a native kernel. The value
+// argument is ignored; the index passes NULL.
+template <native::DistMetric Metric>
+static void hnsw_metric(CustomArgWith<SVectorParams> /*value*/,
+                        RealResult out) {
+  out.set(static_cast<double>(Metric));
+}
+
+static constexpr auto HNSW_METRIC_L1_FN =
+    make_index_function<&hnsw_metric<native::DistMetric::L1>>(
+        "hnsw_metric_l1")
+        .returns(vsql::REAL)
+        .param(SVECTOR)
+        .deterministic()
+        .build();
+
+static constexpr auto HNSW_METRIC_L2_SQUARED_FN =
+    make_index_function<&hnsw_metric<native::DistMetric::L2_SQUARED>>(
+        "hnsw_metric_l2_squared")
+        .returns(vsql::REAL)
+        .param(SVECTOR)
+        .deterministic()
+        .build();
+
+static constexpr auto HNSW_METRIC_COSINE_FN =
+    make_index_function<&hnsw_metric<native::DistMetric::COSINE>>(
+        "hnsw_metric_cosine")
+        .returns(vsql::REAL)
+        .param(SVECTOR)
+        .deterministic()
+        .build();
+
+static constexpr auto HNSW_METRIC_NEGATIVE_INNER_PRODUCT_FN =
+    make_index_function<
+        &hnsw_metric<native::DistMetric::NEGATIVE_INNER_PRODUCT>>(
+        "hnsw_metric_negative_inner_product")
+        .returns(vsql::REAL)
+        .param(SVECTOR)
+        .deterministic()
+        .build();
+
 static const auto HNSW_L1_PROFILE =
     make_index_profile(kHNSWProfileL1)
         .for_type(kSVectorTypeName)
         .using_index(kHNSWIndexName)
         .with_function<HNSW_L1_FN>(DISTANCE_PROFILE_FN_ID, FunctionKind::Order)
         .with_helper<HNSW_L1_HELPER_FN>(DISTANCE_HELPER_FN_ID)
+        .with_helper<HNSW_METRIC_L1_FN>(METRIC_HELPER_FN_ID)
         .ordering(Index::Ordering::ASC)
         .build();
 
@@ -848,6 +890,7 @@ static const auto HNSW_L2_PROFILE =
         .using_index(kHNSWIndexName)
         .with_function<HNSW_L2_FN>(DISTANCE_PROFILE_FN_ID, FunctionKind::Order)
         .with_helper<HNSW_L2_SQUARED_FN>(DISTANCE_HELPER_FN_ID)
+        .with_helper<HNSW_METRIC_L2_SQUARED_FN>(METRIC_HELPER_FN_ID)
         .ordering(Index::Ordering::ASC)
         .default_for_type(true)
         .build();
@@ -858,6 +901,7 @@ static const auto HNSW_COSINE_PROFILE =
         .using_index(kHNSWIndexName)
         .with_function<HNSW_COSINE_FN>(DISTANCE_PROFILE_FN_ID, FunctionKind::Order)
         .with_helper<HNSW_COSINE_HELPER_FN>(DISTANCE_HELPER_FN_ID)
+        .with_helper<HNSW_METRIC_COSINE_FN>(METRIC_HELPER_FN_ID)
         .ordering(Index::Ordering::ASC)
         .build();
 
@@ -868,6 +912,7 @@ static const auto HNSW_IP_PROFILE =
         .with_function<HNSW_NEG_IP_FN>(DISTANCE_PROFILE_FN_ID,
                                        FunctionKind::Order)
         .with_helper<HNSW_NEG_IP_HELPER_FN>(DISTANCE_HELPER_FN_ID)
+        .with_helper<HNSW_METRIC_NEGATIVE_INNER_PRODUCT_FN>(METRIC_HELPER_FN_ID)
         .ordering(Index::Ordering::ASC)
         .build();
 

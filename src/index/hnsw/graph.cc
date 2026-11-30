@@ -56,6 +56,19 @@ GraphContext make_graph_context(IndexStore &store, size_t vector_buf_size,
                       LevelStore::max_update_chunks(M), err);
 }
 
+
+// The native::DistMetric code from the metric helper of the profile bound to
+// the vector column (see the .with_helper(METRIC_HELPER_FN_ID, ...)
+// registrations in vector.cc). That is all the server-facing part of distance
+// resolution: DistanceEvaluator maps the code to a native kernel itself (via
+// distance_registry.h) and reports an unknown code. The helper ignores its
+// argument, so it is passed NULL; a failed call returns 0, which is no metric.
+double distance_metric(const Index &index) {
+  const Column::Data null_value{nullptr, 0};
+  double metric = 0;
+  index.helper(VECTOR_KEY_POS, METRIC_HELPER_FN_ID, &metric, null_value);
+  return metric;
+}
 } // namespace
 
 #ifndef NDEBUG
@@ -78,11 +91,7 @@ IndexGraph::IndexGraph(IndexStore &store, const Index &index,
                        std::span<char> err)
     : m_store(store), m_index(index), m_trx_ref(trx_ref),
       m_ctx(make_graph_context(store, vector_buf_size, err)),
-      // The name of the profile bound to the vector column (see the profile
-      // registrations in vector.cc) is all the server-facing part of distance
-      // resolution: DistanceEvaluator maps it to a native kernel itself (via
-      // distance_registry.h) and reports an unknown name.
-      m_dist(index.profile_name(VECTOR_KEY_POS), vector_buf_size,
+      m_dist(distance_metric(index), vector_buf_size,
              IndexStore::KEY_REF_SIZE),
       m_vectors(vector_buf_size) {}
 
