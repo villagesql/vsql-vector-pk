@@ -33,6 +33,7 @@
 #define VILLAGESQL_VSQL_VECTOR_SRC_INDEX_HNSW_LAYER_OPS_IMPL_H
 
 #include <cassert>
+#include <type_traits>
 
 #include "layer_ops.h"
 
@@ -321,7 +322,16 @@ bool LayerOperations<Graph, Policy>::evaluate_distances_with(
     const Query &query, std::vector<Candidate> &candidates, size_t begin) {
   for (size_t i = begin; i < candidates.size(); ++i) {
     Candidate &candidate = candidates[i];
-    if (m_graph.distance(query, candidate.node, candidate.distance)) {
+    bool failed;
+    // A Node query is used under AlwaysVisiblePolicy, so it resolves no
+    // trx_ref.
+    if constexpr (std::is_same_v<Query, Node>) {
+      failed = m_graph.distance(query, candidate.node, candidate.distance);
+    } else {
+      failed = m_graph.distance(query, candidate.node, candidate.distance,
+                                candidate.trx_ref);
+    }
+    if (failed) {
       return true;
     }
   }
@@ -361,7 +371,8 @@ bool LayerOperations<Graph, Policy>::seed_impl(
     // Invisible entry points are still traversed from, but must not seed
     // the result set.
     bool visible = false;
-    if (PolicyType::is_visible(m_graph, candidate.node, visible)) {
+    if (PolicyType::is_visible(m_graph, candidate.node, candidate.trx_ref,
+                               visible)) {
       return true;
     }
     if (visible) {
@@ -398,7 +409,8 @@ bool LayerOperations<Graph, Policy>::expand(const Node &node, uint32_t ef) {
       // visible nodes beyond them, but must not enter the result set or
       // count against ef.
       bool visible = false;
-      if (Policy<Graph>::is_visible(m_graph, candidate.node, visible)) {
+      if (Policy<Graph>::is_visible(m_graph, candidate.node, candidate.trx_ref,
+                                    visible)) {
         return true;
       }
       if (visible) {

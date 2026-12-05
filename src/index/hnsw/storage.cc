@@ -1050,6 +1050,7 @@ bool begin(StorageCtx *ctx, const Index &index, MtrCtx::Ref /*mctx*/,
   IndexGraph graph(*ctx->user(), index, Segment::TrxRef{},
                    index.get_max_col_len(VECTOR_KEY_POS),
                    std::span<char>(err, err_len));
+  graph.set_read_view(scan_desc.read_view());
 
   IndexGraph::NodeData query{scan_desc[0][VECTOR_KEY_POS]};
   const uint32_t k = scan_desc.limit();
@@ -1062,12 +1063,10 @@ bool begin(StorageCtx *ctx, const Index &index, MtrCtx::Ref /*mctx*/,
   // but retaining their Node refs in the cursor (~16 B each; bounded by the
   // thread pool). The server pulls them nearest-first and resolves each to a
   // row only on demand, so the tail is free unless it is actually consumed.
-  // This gives the server local backfill for two post-index filters without an
-  // immediate index round-trip:
-  //   - a WHERE clause that eliminates some of the top k, and
-  //   - MVCC visibility: a hit on a concurrently-inserted (invisible) row makes
-  //     the clustered lookup return DB_RECORD_NOT_FOUND; the server skips it and
-  //     pulls the next candidate (see custom_index_knn_scan.cc Read()).
+  // This gives the server local backfill for a WHERE clause that eliminates
+  // some of the top k, without an immediate index round-trip. Nodes the read
+  // view cannot see are already left out by the search (see
+  // IndexGraph::visible()).
   // Passing ef_search as the result count makes search_knn keep the whole pool.
   std::vector<Node> nodes;
   if (GraphOperations<IndexGraph>(graph).search_knn(query, ef_search, ef_search,
@@ -1100,8 +1099,9 @@ bool fetch(Index::Cursor cursor, IndexScanKey::KeyPartRef *key_ref,
   // pkey_columns below and does not look the entry up by key_ref.
   *key_ref = static_cast<IndexScanKey::KeyPartRef>(node->nid.value);
 
-  // Entries report no writing transaction. Plain reads check visibility on the
-  // clustered row; locking reads lock it and then ask validate().
+  // Entries report no writing transaction. Plain reads were filtered against
+  // the read view by the search; locking reads lock the row and then ask
+  // validate().
   *trx_ref = 0;
   if (c->needs_trx_ref()) {
     // TODO(villagesql-indexing): resolve the transaction that last wrote this
