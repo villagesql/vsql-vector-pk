@@ -1045,8 +1045,6 @@ bool purge(StorageCtx *ctx, const Index &index, Segment::TrxRef trx_ref,
 bool begin(StorageCtx *ctx, const Index &index, MtrCtx::Ref /*mctx*/,
            const IndexScanDesc &scan_desc, Index::Cursor *cursor, bool *eof,
            char *err, uint32_t err_len) {
-  // The only capability this index registers is KNN (see vector.cc), so the
-  // server never issues a Point/Range scan against it.
   assert(scan_desc.num_keys() == 1);
 
   IndexGraph graph(*ctx->user(), index, Segment::TrxRef{},
@@ -1076,7 +1074,8 @@ bool begin(StorageCtx *ctx, const Index &index, MtrCtx::Ref /*mctx*/,
                                                     nodes))
     return true;
 
-  auto *c = new Cursor(ctx->user(), std::move(nodes));
+  auto *c =
+      new Cursor(ctx->user(), std::move(nodes), scan_desc.needs_trx_ref());
   *cursor = c;
   *eof = c->eof();
   return false;
@@ -1104,6 +1103,10 @@ bool fetch(Index::Cursor cursor, IndexScanKey::KeyPartRef *key_ref,
   // Entries report no writing transaction. Plain reads check visibility on the
   // clustered row; locking reads lock it and then ask validate().
   *trx_ref = 0;
+  if (c->needs_trx_ref()) {
+    // TODO(villagesql-indexing): resolve the transaction that last wrote this
+    // entry.
+  }
 
   // vid is the vector's own stable column reference.
   col_refs[VECTOR_KEY_POS] = static_cast<Column::Ref>(node->vid.value);

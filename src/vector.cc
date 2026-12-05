@@ -753,7 +753,7 @@ static constexpr auto HNSW_INDEX_TYPE =
             .end<&svector::hnsw::end>()
 
         .global()
-            .capabilities(Index::Support::KNN)
+            .capabilities(Index::Support::KNN | Index::Support::APPROXIMATE)
             .storage_props(Index::Storage::HAS_COLUMN_REF |
                            Index::Storage::HAS_ROW_REF |
                            Index::Storage::REF_LOOKUP)
