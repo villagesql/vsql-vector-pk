@@ -193,6 +193,8 @@ public:
     // Transaction that wrote the vector record, filled in when the data is
     // resolved from a graph node. Unused for a query or inserted vector.
     TrxRef trx_ref = Page::EMPTY_TRX_ID;
+    // Transaction that delete marked the entry, or EMPTY_TRX_ID if none.
+    TrxRef delete_trx_ref = Page::EMPTY_TRX_ID;
     // The owning row's primary key, stored on the level-0 node: pkey_parts
     // points at num_pkey_parts KeyPartData (one per key column), owned by the
     // caller for the duration of the insert. num_pkey_parts is 0 for internal
@@ -303,9 +305,10 @@ public:
   // after an overflowing link do throughout an insert) costs only the kernel.
   bool distance(const Node &a, const Node &b, DistanceType &out);
 
-  // Also returns b's resolved trx_ref, which the search checks with visible().
+  // Also returns b's resolved trx_ref and delete_trx_ref, which the search
+  // checks with visible().
   bool distance(const NodeData &a, const Node &b, DistanceType &out,
-                TrxRef &b_trx_ref);
+                TrxRef &b_trx_ref, TrxRef &b_delete_trx_ref);
 
   // level is node's own level. Callers always already know it (it's how
   // they located node in the first place), so it's taken directly instead
@@ -324,9 +327,9 @@ public:
   bool incoming_neighbours(const Node &node, LevelId level,
                            std::vector<Node> &out);
 
-  // trx_ref is the visibility-relevant row's resolved trx_ref (see
-  // distance()'s b_trx_ref) -- checked against this call's read view.
-  bool visible(const Node &node, TrxRef trx_ref, bool &out);
+  // Check if the node data is visible.
+  bool visible(const Node &node, TrxRef trx_ref, TrxRef delete_trx_ref,
+               bool &out);
 
   // Returns the randomly-generated level for the element about to be
   // inserted (Algorithm 1, line 4):
