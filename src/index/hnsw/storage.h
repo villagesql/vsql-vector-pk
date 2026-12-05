@@ -81,9 +81,13 @@ class IndexStore;
 
 class Cursor {
 public:
-  Cursor(IndexStore *store, std::vector<Node> nodes)
+  Cursor(IndexStore *store, std::vector<Node> nodes, bool needs_trx_ref)
       : m_store(store), m_nodes(std::move(nodes)),
-        m_pos(m_nodes.empty() ? EOF_POS : 0) {}
+        m_needs_trx_ref(needs_trx_ref), m_pos(m_nodes.empty() ? EOF_POS : 0) {}
+
+  // Whether the scan that created this cursor requires fetch() to report each
+  // entry's trx_ref (see IndexScanDesc::needs_trx_ref()).
+  bool needs_trx_ref() const { return m_needs_trx_ref; }
 
   // Node at the current position, or nullptr at eof().
   const Node *current() const {
@@ -123,6 +127,7 @@ private:
 
   IndexStore *m_store;
   std::vector<Node> m_nodes;
+  bool m_needs_trx_ref;
   size_t m_pos;
   std::vector<std::vector<unsigned char>> m_current_pkey;
 };
