@@ -187,6 +187,7 @@ class IndexGraph {
 public:
   using LevelId = LevelStore::LevelId;
   using TrxRef = Segment::TrxRef;
+  static constexpr TrxRef EMPTY_TRX_ID = Page::EMPTY_TRX_ID;
 
   struct NodeData {
     IndexScanKey::KeyPartData data;
@@ -330,6 +331,10 @@ public:
   // Check if the node data is visible.
   bool visible(const Node &node, TrxRef trx_ref, TrxRef delete_trx_ref,
                bool &out);
+
+  // Whether node's vector record still exists, was created by trx_ref and is
+  // not delete marked. A failed read counts as not current.
+  bool is_entry_current(const Node &node, TrxRef trx_ref);
 
   // Returns the randomly-generated level for the element about to be
   // inserted (Algorithm 1, line 4):
@@ -610,7 +615,7 @@ private:
                            bool &keeps_link);
 
   IndexStore &m_store;
-  const Index &m_index;
+  const Index m_index;
   Segment::TrxRef m_trx_ref;
   GraphContext m_ctx;
   // Owns the resolved native kernel and the decode scratch/reuse for the leaf
@@ -621,6 +626,88 @@ private:
   // distance(const Node &, const Node &).
   DecodedVectorCache m_vectors;
   IndexScanDesc::ReadViewRef m_read_view = nullptr;
+};
+
+// Per-scan cursor over a materialized KNN search result. begin() runs
+// GraphOperations::search_knn() once and hands the whole (already
+// ascending-by-distance) result, together with the IndexGraph it ran the
+// search on, to the cursor; position()/fetch() below just walk that fixed
+// vector.
+class Cursor {
+public:
+  // trx_refs holds the creator trx_ref of each node, captured by the search,
+  // and must be non-empty (one per node) exactly when the scan needs them
+  // (see IndexScanDesc::needs_trx_ref()).
+  Cursor(IndexStore *store, IndexGraph graph, std::vector<Node> nodes,
+         std::vector<Segment::TrxRef> trx_refs, bool needs_trx_ref)
+      : m_store(store), m_graph(std::move(graph)), m_nodes(std::move(nodes)),
+        m_trx_refs(std::move(trx_refs)), m_needs_trx_ref(needs_trx_ref),
+        m_pos(m_nodes.empty() ? EOF_POS : 0) {
+    assert(m_needs_trx_ref ? m_trx_refs.size() == m_nodes.size()
+                           : m_trx_refs.empty());
+  }
+
+  // Whether the scan that created this cursor requires fetch() to report each
+  // entry's trx_ref (see IndexScanDesc::needs_trx_ref()).
+  bool needs_trx_ref() const { return m_needs_trx_ref; }
+
+  // trx_ref of the node at the current position, as captured by the search.
+  // Only valid when needs_trx_ref() and not at eof().
+  Segment::TrxRef current_trx_ref() const {
+    assert(m_needs_trx_ref && m_pos != EOF_POS);
+    return m_trx_refs[m_pos];
+  }
+
+  // Node at the current position, or nullptr at eof().
+  const Node *current() const {
+    return m_pos == EOF_POS ? nullptr : &m_nodes[m_pos];
+  }
+
+  // The index store, for resolving a result node's primary key.
+  IndexStore *store() const { return m_store; }
+
+  // Holds the current hit's primary key parts (one vector per key column) so
+  // each {data,len} the fetch callback hands back stays valid until the next
+  // fetch (the server reads them after the callback returns).
+  std::vector<std::vector<unsigned char>> &current_pkey() {
+    return m_current_pkey;
+  }
+
+  // Advances per op. A cursor at eof() stays there regardless of op -- there
+  // is no way back onto the result set once past either end. Returns eof().
+  bool advance(Index::CursorOp op) {
+    if (m_pos == EOF_POS)
+      return true;
+    switch (op) {
+    case Index::CursorOp::Next:
+      m_pos = (m_pos + 1 < m_nodes.size()) ? m_pos + 1 : EOF_POS;
+      break;
+    case Index::CursorOp::Prev:
+      m_pos = (m_pos > 0) ? m_pos - 1 : EOF_POS;
+      break;
+    }
+    return m_pos == EOF_POS;
+  }
+
+  bool eof() const { return m_pos == EOF_POS; }
+
+  // Whether the entry at the current position still exists, was created by
+  // trx_ref and is not delete marked. False at eof().
+  bool validate_current(Segment::TrxRef trx_ref) {
+    const Node *node = current();
+    return node != nullptr && m_graph.is_entry_current(*node, trx_ref);
+  }
+
+private:
+  static constexpr size_t EOF_POS = std::numeric_limits<size_t>::max();
+
+  IndexStore *m_store;
+  IndexGraph m_graph;
+  std::vector<Node> m_nodes;
+  std::vector<Segment::TrxRef> m_trx_refs;
+  bool m_needs_trx_ref;
+  size_t m_pos;
+  std::vector<std::vector<unsigned char>> m_current_pkey;
 };
 
 } // namespace svector::hnsw
