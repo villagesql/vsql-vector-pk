@@ -73,65 +73,6 @@ struct Options {
                     Options *out, char *error_msg, uint32_t error_msg_len);
 };
 
-// Per-scan cursor over a materialized KNN search result. begin() runs
-// GraphOperations::search_knn() once and hands the whole (already
-// ascending-by-distance) result to the cursor; position()/fetch() below just
-// walk that fixed vector.
-class IndexStore;
-
-class Cursor {
-public:
-  Cursor(IndexStore *store, std::vector<Node> nodes, bool needs_trx_ref)
-      : m_store(store), m_nodes(std::move(nodes)),
-        m_needs_trx_ref(needs_trx_ref), m_pos(m_nodes.empty() ? EOF_POS : 0) {}
-
-  // Whether the scan that created this cursor requires fetch() to report each
-  // entry's trx_ref (see IndexScanDesc::needs_trx_ref()).
-  bool needs_trx_ref() const { return m_needs_trx_ref; }
-
-  // Node at the current position, or nullptr at eof().
-  const Node *current() const {
-    return m_pos == EOF_POS ? nullptr : &m_nodes[m_pos];
-  }
-
-  // The index store, for resolving a result node's primary key.
-  IndexStore *store() const { return m_store; }
-
-  // Holds the current hit's primary key parts (one vector per key column) so
-  // each {data,len} the fetch callback hands back stays valid until the next
-  // fetch (the server reads them after the callback returns).
-  std::vector<std::vector<unsigned char>> &current_pkey() {
-    return m_current_pkey;
-  }
-
-  // Advances per op. A cursor at eof() stays there regardless of op -- there
-  // is no way back onto the result set once past either end. Returns eof().
-  bool advance(Index::CursorOp op) {
-    if (m_pos == EOF_POS)
-      return true;
-    switch (op) {
-    case Index::CursorOp::Next:
-      m_pos = (m_pos + 1 < m_nodes.size()) ? m_pos + 1 : EOF_POS;
-      break;
-    case Index::CursorOp::Prev:
-      m_pos = (m_pos > 0) ? m_pos - 1 : EOF_POS;
-      break;
-    }
-    return m_pos == EOF_POS;
-  }
-
-  bool eof() const { return m_pos == EOF_POS; }
-
-private:
-  static constexpr size_t EOF_POS = std::numeric_limits<size_t>::max();
-
-  IndexStore *m_store;
-  std::vector<Node> m_nodes;
-  bool m_needs_trx_ref;
-  size_t m_pos;
-  std::vector<std::vector<unsigned char>> m_current_pkey;
-};
-
 using svector::ColumnStore;
 using svector::MultiColumnStore;
 

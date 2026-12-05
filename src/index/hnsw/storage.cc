@@ -1068,13 +1068,19 @@ bool begin(StorageCtx *ctx, const Index &index, MtrCtx::Ref /*mctx*/,
   // view cannot see are already left out by the search (see
   // IndexGraph::visible()).
   // Passing ef_search as the result count makes search_knn keep the whole pool.
+  //
+  // For locking reads, the search captures each result's creator trx_ref
+  // while evaluating it, before purge can reclaim the node.
+  const bool needs_trx_ref = scan_desc.needs_trx_ref();
   std::vector<Node> nodes;
-  if (GraphOperations<IndexGraph>(graph).search_knn(query, ef_search, ef_search,
-                                                    nodes))
+  std::vector<Segment::TrxRef> trx_refs;
+  if (GraphOperations<IndexGraph>(graph).search_knn(
+          query, ef_search, ef_search, nodes,
+          needs_trx_ref ? &trx_refs : nullptr))
     return true;
 
-  auto *c =
-      new Cursor(ctx->user(), std::move(nodes), scan_desc.needs_trx_ref());
+  auto *c = new Cursor(ctx->user(), std::move(graph), std::move(nodes),
+                       std::move(trx_refs), needs_trx_ref);
   *cursor = c;
   *eof = c->eof();
   return false;
@@ -1099,14 +1105,9 @@ bool fetch(Index::Cursor cursor, IndexScanKey::KeyPartRef *key_ref,
   // pkey_columns below and does not look the entry up by key_ref.
   *key_ref = static_cast<IndexScanKey::KeyPartRef>(node->nid.value);
 
-  // Entries report no writing transaction. Plain reads were filtered against
-  // the read view by the search; locking reads lock the row and then ask
-  // validate().
-  *trx_ref = 0;
-  if (c->needs_trx_ref()) {
-    // TODO(villagesql-indexing): resolve the transaction that last wrote this
-    // entry.
-  }
+  // The creator trx_ref of the vector record, captured by the search; it is
+  // what validate() later compares against.
+  *trx_ref = c->needs_trx_ref() ? c->current_trx_ref() : Page::EMPTY_TRX_ID;
 
   // vid is the vector's own stable column reference.
   col_refs[VECTOR_KEY_POS] = static_cast<Column::Ref>(node->vid.value);
@@ -1128,11 +1129,9 @@ bool fetch(Index::Cursor cursor, IndexScanKey::KeyPartRef *key_ref,
   return false;
 }
 
-bool validate(Index::Cursor /*cursor*/, Segment::TrxRef /*trx_ref*/,
-              bool *valid, char * /*err*/, uint32_t /*err_len*/) {
-  // TODO(villagesql-indexing): confirm that the entry still exists, was
-  // created by trx_ref and is not marked as deleted.
-  *valid = true;
+bool validate(Index::Cursor cursor, Segment::TrxRef trx_ref, bool *valid,
+              char * /*err*/, uint32_t /*err_len*/) {
+  *valid = static_cast<Cursor *>(cursor)->validate_current(trx_ref);
   return false;
 }
 
