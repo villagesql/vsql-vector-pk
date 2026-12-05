@@ -9,9 +9,6 @@
 #      routing did not engage. FORMAT=TREE is used because the hypergraph
 #      optimizer rejects the default TRADITIONAL EXPLAIN format.
 #   2. Result correctness: the nearest-first order the plan produces.
-#
-# villagesql_custom_index_proceed bypasses the "not yet implemented" DDL guard
-# (see hnsw_create.test); requires a debug build.
 
 SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_vector;
