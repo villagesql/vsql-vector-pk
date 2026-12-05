@@ -1,0 +1,70 @@
+# A KNN scan over an HNSW index follows MVCC for deleted rows, and a
+# locking KNN read skips rows whose delete has committed.
+#
+# A deleted row's graph node stays in the index until purge, so the index
+# itself has to decide whether the scan can see it:
+#   - a delete the reader's read view can see hides the row, and the scan
+#     still returns LIMIT rows from the remaining ones;
+#   - a delete the read view cannot see (committed after the snapshot, or not
+#     committed at all) leaves the row visible;
+#   - a locking read has no read view: a committed delete hides the row.
+
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_vector;
+
+CREATE TABLE docs (
+  id  INT PRIMARY KEY,
+  vec SVECTOR(4) NOT NULL,
+  INDEX idx_vec (vec hnsw_l2) USING EXTENDED(hnsw)
+) ENGINE=InnoDB;
+
+INSERT INTO docs VALUES
+  (1, '[1.0, 0.0, 0.0, 0.0]'),
+  (2, '[2.0, 0.0, 0.0, 0.0]'),
+  (3, '[3.0, 0.0, 0.0, 0.0]'),
+  (4, '[4.0, 0.0, 0.0, 0.0]'),
+  (5, '[5.0, 0.0, 0.0, 0.0]');
+
+--echo # --- con1 takes a snapshot before the delete ---
+--connect (con1, localhost, root,,)
+START TRANSACTION WITH CONSISTENT SNAPSHOT;
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[0.0, 0.0, 0.0, 0.0]') LIMIT 2;
+
+--echo # --- default deletes the two nearest rows and commits ---
+--connection default
+DELETE FROM docs WHERE id IN (1, 2);
+
+--echo # A new read sees the delete and still returns LIMIT rows.
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[0.0, 0.0, 0.0, 0.0]') LIMIT 2;
+
+--echo # --- con1's snapshot predates the delete: the rows are still there ---
+--connection con1
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[0.0, 0.0, 0.0, 0.0]') LIMIT 2;
+COMMIT;
+
+--echo # --- con1 deletes id=3 without committing ---
+START TRANSACTION;
+DELETE FROM docs WHERE id = 3;
+--echo # con1 sees its own delete.
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[0.0, 0.0, 0.0, 0.0]') LIMIT 2;
+
+--connection default
+--echo # The uncommitted delete is not visible to default.
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[0.0, 0.0, 0.0, 0.0]') LIMIT 2;
+
+--connection con1
+COMMIT;
+--disconnect con1
+
+--connection default
+--echo # --- Locking reads skip rows whose delete has committed ---
+START TRANSACTION;
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[0.0, 0.0, 0.0, 0.0]') LIMIT 2 FOR UPDATE;
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[0.0, 0.0, 0.0, 0.0]') LIMIT 2 FOR SHARE;
+COMMIT;
+
+--echo # HNSW MVCC delete test completed
+DROP TABLE docs;
+UNINSTALL EXTENSION vsql_vector;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;
