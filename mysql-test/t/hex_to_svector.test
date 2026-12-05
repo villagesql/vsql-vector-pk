@@ -4,8 +4,8 @@ INSTALL EXTENSION vsql_vector;
 
 ########################################################################
 #
-# A hex literal (0x.. or X'..') is SVECTOR's binary form, as the same bytes
-# written with _binary are: the little-endian float32 elements with no header.
+# A hex literal (0x.. or X'..') is SVECTOR's binary form: the little-endian
+# float32 elements with no header.
 #
 #   [1,2,3,4]        -> 0000803F 00000040 00004040 00008040
 #   [0.5,-0.5,0,1.5] -> 0000003F 000000BF 00000000 0000C03F

@@ -1,0 +1,62 @@
+SET PERSIST vsql_allow_preview_extensions = ON;
+INSTALL EXTENSION vsql_vector;
+CREATE TABLE docs (
+id  INT PRIMARY KEY,
+vec SVECTOR(4) NOT NULL,
+INDEX idx_vec (vec hnsw_l2) USING EXTENDED(hnsw)
+) ENGINE=InnoDB;
+INSERT INTO docs VALUES
+(1, '[1.0, 0.0, 0.0, 0.0]'),
+(2, '[2.0, 0.0, 0.0, 0.0]'),
+(3, '[3.0, 0.0, 0.0, 0.0]'),
+(4, '[4.0, 0.0, 0.0, 0.0]'),
+(5, '[5.0, 0.0, 0.0, 0.0]');
+# --- con1 takes a snapshot before the delete ---
+START TRANSACTION WITH CONSISTENT SNAPSHOT;
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[0.0, 0.0, 0.0, 0.0]') LIMIT 2;
+id
+1
+2
+# --- default deletes the two nearest rows and commits ---
+DELETE FROM docs WHERE id IN (1, 2);
+# A new read sees the delete and still returns LIMIT rows.
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[0.0, 0.0, 0.0, 0.0]') LIMIT 2;
+id
+3
+4
+# --- con1's snapshot predates the delete: the rows are still there ---
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[0.0, 0.0, 0.0, 0.0]') LIMIT 2;
+id
+1
+2
+COMMIT;
+# --- con1 deletes id=3 without committing ---
+START TRANSACTION;
+DELETE FROM docs WHERE id = 3;
+# con1 sees its own delete.
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[0.0, 0.0, 0.0, 0.0]') LIMIT 2;
+id
+4
+5
+# The uncommitted delete is not visible to default.
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[0.0, 0.0, 0.0, 0.0]') LIMIT 2;
+id
+3
+4
+COMMIT;
+# --- Locking reads skip rows whose delete has committed ---
+START TRANSACTION;
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[0.0, 0.0, 0.0, 0.0]') LIMIT 2 FOR UPDATE;
+id
+4
+5
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[0.0, 0.0, 0.0, 0.0]') LIMIT 2 FOR SHARE;
+id
+4
+5
+COMMIT;
+# HNSW MVCC delete test completed
+DROP TABLE docs;
+UNINSTALL EXTENSION vsql_vector;
+SET PERSIST vsql_allow_preview_extensions = OFF;
+RESET PERSIST vsql_allow_preview_extensions;
