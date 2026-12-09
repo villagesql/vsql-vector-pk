@@ -6,10 +6,10 @@ INSTALL EXTENSION vsql_vector;
 #
 # Test binary ingest for SVECTOR.
 #
-# A hex literal (0x.. or X'..') is SVECTOR's binary form, encoded by
-# svector_from_binary: the little-endian float32 elements with no header. A
-# value that reaches the server as a string goes through svector_from_string,
-# even in the binary charset.
+# A hex literal (0x.. or X'..') or any other value in the binary charset is
+# SVECTOR's binary form, encoded by svector_from_binary: the little-endian
+# float32 elements with no header. A string in a text charset goes through
+# svector_from_string.
 #
 #     [f0 (4B LE)][f1]...[f(dim-1)]
 #
@@ -51,22 +51,39 @@ INSERT INTO t VALUES (8, '[1.0, 2.0, 3.0, 1.0842021724855044e-19]');
 SELECT L2_DISTANCE(a.v, b.v) AS dist
 FROM t a, t b WHERE a.id = 7 AND b.id = 8;
 
-# A prepared-statement parameter arrives as a string, so its binary form goes
+# A prepared-statement parameter bound as bytes is the binary form, also
 # through SVECTOR::from_binary().
-PREPARE s FROM 'INSERT INTO t VALUES (?, SVECTOR::from_binary(?))';
+PREPARE s FROM 'INSERT INTO t VALUES (?, ?)';
 SET @id = 9, @v = 0x0000803F000000400000404000008040;
 EXECUTE s USING @id, @v;
 DEALLOCATE PREPARE s;
 SELECT L2_DISTANCE(a.v, b.v) AS dist
 FROM t a, t b WHERE a.id = 9 AND b.id = 2;
+PREPARE s FROM 'INSERT INTO t VALUES (?, SVECTOR::from_binary(?))';
+SET @id = 11, @v = 0x0000803F000000400000404000008040;
+EXECUTE s USING @id, @v;
+DEALLOCATE PREPARE s;
+SELECT L2_DISTANCE(a.v, b.v) AS dist
+FROM t a, t b WHERE a.id = 11 AND b.id = 2;
 
-# INSERT ... SELECT from a VARBINARY column. The value is a string, so it goes
-# through svector_from_string and is rejected. SVECTOR::from_binary() over a
-# column gives an SVECTOR with no dimension, which does not cast to SVECTOR(4).
+# Text in the binary charset is read as the binary form, so it needs
+# SVECTOR::from_string().
+--error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
+INSERT INTO t VALUES (12, _binary '[1.0, 2.0, 3.0, 4.0]');
+INSERT INTO t VALUES (12, SVECTOR::from_string(_binary '[1.0, 2.0, 3.0, 4.0]'));
+SELECT L2_DISTANCE(a.v, b.v) AS dist
+FROM t a, t b WHERE a.id = 12 AND b.id = 2;
+
+# INSERT ... SELECT from a VARBINARY column is the binary form.
+# SVECTOR::from_binary() over a column gives an SVECTOR with no dimension,
+# which does not cast to SVECTOR(4).
 CREATE TABLE raw (id INT PRIMARY KEY, b VARBINARY(16));
 INSERT INTO raw VALUES (10, X'0000803F000000400000404000008040');
---error ER_TRUNCATED_WRONG_VALUE_FOR_FIELD
 INSERT INTO t SELECT id, b FROM raw;
+SELECT L2_DISTANCE(a.v, b.v) AS dist
+FROM t a, t b WHERE a.id = 10 AND b.id = 2;
+DELETE FROM raw;
+INSERT INTO raw VALUES (13, X'0000803F000000400000404000008040');
 --disable_query_log
 call mtr.add_suppression("Invalid value in column 'SVECTOR::from_binary\\(b\\)'");
 --enable_query_log
