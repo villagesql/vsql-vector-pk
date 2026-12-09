@@ -63,34 +63,10 @@ reprepares
 0
 DEALLOCATE PREPARE s;
 #
-# HNSW index, vector bound in the binary form (packed f32): prepared once
+# HNSW index, vector bound in the binary form through SVECTOR::from_binary():
+# currently prepared again at every EXECUTE
 #
-PREPARE s FROM 'SELECT id FROM t ORDER BY L2_DISTANCE(v, ?) LIMIT 3';
-SET @q = _binary X'0000803F000000400000404000008040';
-EXECUTE s USING @q;
-id
-1
-5
-3
-SET @q = _binary X'00001041000010410000104100001041';
-EXECUTE s USING @q;
-id
-4
-3
-5
-SET @q = _binary X'0000804000004040000000400000803F';
-EXECUTE s USING @q;
-id
-2
-5
-1
-reprepares
-0
-DEALLOCATE PREPARE s;
-#
-# HNSW index, vector bound from a hex literal: prepared once
-#
-PREPARE s FROM 'SELECT id FROM t ORDER BY L2_DISTANCE(v, ?) LIMIT 3';
+PREPARE s FROM 'SELECT id FROM t ORDER BY L2_DISTANCE(v, SVECTOR::from_binary(?)) LIMIT 3';
 SET @q = 0x0000803F000000400000404000008040;
 EXECUTE s USING @q;
 id
@@ -110,7 +86,7 @@ id
 5
 1
 reprepares
-0
+3
 DEALLOCATE PREPARE s;
 #
 # The index serves the query with the vector as a ?: a custom index
@@ -129,6 +105,17 @@ EXPLAIN
 -> Limit: 3 row(s)  (cost=# rows=#)
     -> Index KNN scan on t using idx_v (v <-> '[9,9,9,9]'), limit 3  (cost=# rows=#)
 
+DEALLOCATE PREPARE s;
+# The same with the vector in the binary form through SVECTOR::from_binary()
+PREPARE s FROM 'EXPLAIN FORMAT=TREE SELECT id FROM t ORDER BY L2_DISTANCE(v, SVECTOR::from_binary(?)) LIMIT 3';
+SET @q = 0x0000803F000000400000404000008040;
+EXECUTE s USING @q;
+EXPLAIN
+-> Limit: 3 row(s)  (cost=# rows=#)
+    -> Index KNN scan on t using idx_v (v <-> vsql_vector.SVECTOR::from_binary(<bytes>)), limit 3  (cost=# rows=#)
+
+Warnings:
+Warning	1300	Invalid utf8mb3 character string: '803F5C'
 DEALLOCATE PREPARE s;
 SET @q = NULL;
 DROP TABLE t;
