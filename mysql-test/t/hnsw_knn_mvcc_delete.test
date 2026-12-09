@@ -19,38 +19,38 @@ CREATE TABLE docs (
 ) ENGINE=InnoDB;
 
 INSERT INTO docs VALUES
-  (1, '[1.0, 0.0, 0.0, 0.0]'),
-  (2, '[2.0, 0.0, 0.0, 0.0]'),
-  (3, '[3.0, 0.0, 0.0, 0.0]'),
-  (4, '[4.0, 0.0, 0.0, 0.0]'),
-  (5, '[5.0, 0.0, 0.0, 0.0]');
+  (1, SVECTOR::FROM_STRING('[1.0, 0.0, 0.0, 0.0]')),
+  (2, SVECTOR::FROM_STRING('[2.0, 0.0, 0.0, 0.0]')),
+  (3, SVECTOR::FROM_STRING('[3.0, 0.0, 0.0, 0.0]')),
+  (4, SVECTOR::FROM_STRING('[4.0, 0.0, 0.0, 0.0]')),
+  (5, SVECTOR::FROM_STRING('[5.0, 0.0, 0.0, 0.0]'));
 
 --echo # --- con1 takes a snapshot before the delete ---
 --connect (con1, localhost, root,,)
 START TRANSACTION WITH CONSISTENT SNAPSHOT;
-SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[0.0, 0.0, 0.0, 0.0]') LIMIT 2;
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[0.0, 0.0, 0.0, 0.0]')) LIMIT 2;
 
 --echo # --- default deletes the two nearest rows and commits ---
 --connection default
 DELETE FROM docs WHERE id IN (1, 2);
 
 --echo # A new read sees the delete and still returns LIMIT rows.
-SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[0.0, 0.0, 0.0, 0.0]') LIMIT 2;
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[0.0, 0.0, 0.0, 0.0]')) LIMIT 2;
 
 --echo # --- con1's snapshot predates the delete: the rows are still there ---
 --connection con1
-SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[0.0, 0.0, 0.0, 0.0]') LIMIT 2;
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[0.0, 0.0, 0.0, 0.0]')) LIMIT 2;
 COMMIT;
 
 --echo # --- con1 deletes id=3 without committing ---
 START TRANSACTION;
 DELETE FROM docs WHERE id = 3;
 --echo # con1 sees its own delete.
-SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[0.0, 0.0, 0.0, 0.0]') LIMIT 2;
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[0.0, 0.0, 0.0, 0.0]')) LIMIT 2;
 
 --connection default
 --echo # The uncommitted delete is not visible to default.
-SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[0.0, 0.0, 0.0, 0.0]') LIMIT 2;
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[0.0, 0.0, 0.0, 0.0]')) LIMIT 2;
 
 --connection con1
 COMMIT;
@@ -59,8 +59,8 @@ COMMIT;
 --connection default
 --echo # --- Locking reads skip rows whose delete has committed ---
 START TRANSACTION;
-SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[0.0, 0.0, 0.0, 0.0]') LIMIT 2 FOR UPDATE;
-SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[0.0, 0.0, 0.0, 0.0]') LIMIT 2 FOR SHARE;
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[0.0, 0.0, 0.0, 0.0]')) LIMIT 2 FOR UPDATE;
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[0.0, 0.0, 0.0, 0.0]')) LIMIT 2 FOR SHARE;
 COMMIT;
 
 --echo # HNSW MVCC delete test completed

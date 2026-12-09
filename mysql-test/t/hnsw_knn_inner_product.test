@@ -31,7 +31,7 @@ while ($i <= 200)
 }
 --enable_query_log
 
---let $q = '[1, 0.5, -0.3, 0.2]'
+--let $q = SVECTOR::FROM_STRING('[1, 0.5, -0.3, 0.2]')
 
 --echo #
 --echo # 1. INNER_PRODUCT is not served by the index, in either direction.

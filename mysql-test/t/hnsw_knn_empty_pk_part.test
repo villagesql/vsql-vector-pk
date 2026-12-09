@@ -11,18 +11,18 @@ INSTALL EXTENSION vsql_vector;
 --echo #
 CREATE TABLE t1 (k VARCHAR(20) NOT NULL PRIMARY KEY, vec SVECTOR(4) NOT NULL,
                  INDEX idx_vec (vec) USING EXTENDED(hnsw));
-INSERT INTO t1 VALUES ('a', '[1,2,3,4]'), ('', '[9,1,2,3]'), ('b', '[4,3,2,1]');
+INSERT INTO t1 VALUES ('a', SVECTOR::FROM_STRING('[1,2,3,4]')), ('', SVECTOR::FROM_STRING('[9,1,2,3]')), ('b', SVECTOR::FROM_STRING('[4,3,2,1]'));
 
 --echo # The row with the empty key is the nearest to its own vector
 SELECT CONCAT('[', k, ']') AS k FROM t1
-ORDER BY L2_DISTANCE(vec, '[9,1,2,3]') LIMIT 1;
+ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[9,1,2,3]')) LIMIT 1;
 --echo # All three rows, through the index and without it
 --sorted_result
 SELECT CONCAT('[', k, ']') AS k FROM t1
-ORDER BY L2_DISTANCE(vec, '[1,2,3,4]') LIMIT 3;
+ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[1,2,3,4]')) LIMIT 3;
 --sorted_result
 SELECT CONCAT('[', k, ']') AS k FROM t1 IGNORE INDEX (idx_vec)
-ORDER BY L2_DISTANCE(vec, '[1,2,3,4]') LIMIT 3;
+ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[1,2,3,4]')) LIMIT 3;
 DROP TABLE t1;
 
 --echo #
@@ -30,14 +30,14 @@ DROP TABLE t1;
 --echo #
 CREATE TABLE t2 (k VARCHAR(20) NOT NULL, n INT NOT NULL, vec SVECTOR(4) NOT NULL,
                  PRIMARY KEY (k, n), INDEX idx_vec (vec) USING EXTENDED(hnsw));
-INSERT INTO t2 VALUES ('a', 1, '[1,2,3,4]'), ('', 2, '[9,1,2,3]'),
-                      ('', 3, '[4,3,2,1]');
-SELECT n FROM t2 ORDER BY L2_DISTANCE(vec, '[9,1,2,3]') LIMIT 1;
+INSERT INTO t2 VALUES ('a', 1, SVECTOR::FROM_STRING('[1,2,3,4]')), ('', 2, SVECTOR::FROM_STRING('[9,1,2,3]')),
+                      ('', 3, SVECTOR::FROM_STRING('[4,3,2,1]'));
+SELECT n FROM t2 ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[9,1,2,3]')) LIMIT 1;
 --sorted_result
-SELECT n FROM t2 ORDER BY L2_DISTANCE(vec, '[1,2,3,4]') LIMIT 3;
+SELECT n FROM t2 ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[1,2,3,4]')) LIMIT 3;
 --sorted_result
 SELECT n FROM t2 IGNORE INDEX (idx_vec)
-ORDER BY L2_DISTANCE(vec, '[1,2,3,4]') LIMIT 3;
+ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[1,2,3,4]')) LIMIT 3;
 DROP TABLE t2;
 
 UNINSTALL EXTENSION vsql_vector;

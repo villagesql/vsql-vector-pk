@@ -46,6 +46,7 @@
 #include "native_vector.h"
 #include "storage/storage.h"
 
+using vsql::BinaryResult;
 using vsql::CustomArgWith;
 using vsql::CustomResult;
 using vsql::IntArg;
@@ -342,6 +343,35 @@ static void svector_to_string(CustomArgWith<SVectorParams> in,
     return; // wrapper default ERROR
   }
   out.set_length(len);
+}
+
+// The binary form, the inverse of svector_from_binary: dimension float32 in
+// little-endian order, which the server returns to clients (binary_primary).
+static void svector_to_binary(CustomArgWith<SVectorParams> in,
+                              BinaryResult out) {
+  const int64_t dimension = in.params().dimension;
+  if (dimension <= 0 || dimension > native::MAX_VECTOR_DIMENSION) {
+    out.error("svector_to_binary: invalid dimension");
+    return;
+  }
+  const size_t count = static_cast<size_t>(dimension);
+  auto data = in.value();
+  if (data.size() < sizeof(vef_storage_ref_t) + count * sizeof(float)) {
+    out.error("svector_to_binary: encoded vector is too short");
+    return;
+  }
+  auto buf = out.buffer();
+  if (buf.size() < count * sizeof(float)) {
+    // Report the full size: the server grows the buffer and calls again.
+    out.set_length(count * sizeof(float));
+    return;
+  }
+  const unsigned char *src = data.data() + sizeof(vef_storage_ref_t);
+  for (size_t i = 0; i < count; ++i) {
+    const float value = native::float4get(src + i * sizeof(float));
+    std::memcpy(buf.data() + i * sizeof(float), &value, sizeof(float));
+  }
+  out.set_length(count * sizeof(float));
 }
 
 static int svector_compare(CustomArgWith<SVectorParams> a,
@@ -686,10 +716,12 @@ constexpr auto SVECTOR = vsql::make_type<kSVectorTypeName>()
                              .from_string<svector_from_string>()
                              .from_binary<&svector_from_binary>()
                              .to_string<svector_to_string>()
+                             .to_binary<&svector_to_binary>()
                              .compare<svector_compare>()
                              .int_to_params<svector_get_params>()
                              .resolve_params<svector_resolve_params>()
                              .intrinsic_default_vdf("vector_default")
+                             .binary_primary()
                              .build();
 
 static constexpr auto kSVectorStorageIntf =

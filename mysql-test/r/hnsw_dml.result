@@ -6,9 +6,9 @@ vec     SVECTOR(4) NOT NULL,
 payload VARCHAR(32),
 INDEX idx_vec (vec hnsw_l2) USING EXTENDED(hnsw)
 ) ENGINE=InnoDB;
-INSERT INTO docs VALUES (1, '[1.0, 2.0, 3.0, 4.0]', 'one');
-INSERT INTO docs VALUES (2, '[5.0, 6.0, 7.0, 8.0]', 'two');
-INSERT INTO docs VALUES (3, '[9.0, 1.0, 2.0, 3.0]', 'three');
+INSERT INTO docs VALUES (1, SVECTOR::FROM_STRING('[1.0, 2.0, 3.0, 4.0]'), 'one');
+INSERT INTO docs VALUES (2, SVECTOR::FROM_STRING('[5.0, 6.0, 7.0, 8.0]'), 'two');
+INSERT INTO docs VALUES (3, SVECTOR::FROM_STRING('[9.0, 1.0, 2.0, 3.0]'), 'three');
 SELECT id, payload FROM docs FORCE INDEX (PRIMARY) ORDER BY id;
 id	payload
 1	one
@@ -23,19 +23,19 @@ id	payload
 1	one
 3	three
 # id=2 was the exact match; the nearest is now id=1.
-SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[5.0, 6.0, 7.0, 8.0]') LIMIT 1;
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[5.0, 6.0, 7.0, 8.0]')) LIMIT 1;
 id
 1
 # ===================================================================
 # 2. UPDATE of the indexed vector column
 # ===================================================================
-UPDATE docs SET vec = '[9.0, 9.0, 9.0, 9.0]' WHERE id = 1;
+UPDATE docs SET vec = SVECTOR::FROM_STRING('[9.0, 9.0, 9.0, 9.0]') WHERE id = 1;
 # The new vector is found ...
-SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[9.0, 9.0, 9.0, 9.0]') LIMIT 1;
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[9.0, 9.0, 9.0, 9.0]')) LIMIT 1;
 id
 1
 # ... and the old one is gone: id=3 is now nearest to it.
-SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[1.0, 2.0, 3.0, 4.0]') LIMIT 1;
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[1.0, 2.0, 3.0, 4.0]')) LIMIT 1;
 id
 3
 # ===================================================================
@@ -46,34 +46,34 @@ SELECT id, payload FROM docs FORCE INDEX (PRIMARY) ORDER BY id;
 id	payload
 3	three
 10	one
-SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[9.0, 9.0, 9.0, 9.0]') LIMIT 1;
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[9.0, 9.0, 9.0, 9.0]')) LIMIT 1;
 id
 10
 # ===================================================================
 # 4. UPDATE of a non-indexed (payload) column
 # ===================================================================
 UPDATE docs SET payload = 'TEN' WHERE id = 10;
-SELECT id, payload FROM docs ORDER BY L2_DISTANCE(vec, '[9.0, 9.0, 9.0, 9.0]') LIMIT 1;
+SELECT id, payload FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[9.0, 9.0, 9.0, 9.0]')) LIMIT 1;
 id	payload
 10	TEN
 # ===================================================================
 # 5. Upserts
 # ===================================================================
 # REPLACE on a key conflict replaces the row, vector included.
-REPLACE INTO docs VALUES (3, '[0.0, 0.0, 0.0, 0.0]', 'replaced');
-SELECT id, payload FROM docs ORDER BY L2_DISTANCE(vec, '[0.0, 0.0, 0.0, 0.0]') LIMIT 1;
+REPLACE INTO docs VALUES (3, SVECTOR::FROM_STRING('[0.0, 0.0, 0.0, 0.0]'), 'replaced');
+SELECT id, payload FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[0.0, 0.0, 0.0, 0.0]')) LIMIT 1;
 id	payload
 3	replaced
 # INSERT ... ON DUPLICATE KEY UPDATE changes the conflicting row's vector.
-INSERT INTO docs VALUES (3, '[1.0, 1.0, 1.0, 1.0]', 'dup')
-ON DUPLICATE KEY UPDATE vec = '[8.0, 8.0, 8.0, 8.0]';
-SELECT id, payload FROM docs ORDER BY L2_DISTANCE(vec, '[8.0, 8.0, 8.0, 8.0]') LIMIT 1;
+INSERT INTO docs VALUES (3, SVECTOR::FROM_STRING('[1.0, 1.0, 1.0, 1.0]'), 'dup')
+ON DUPLICATE KEY UPDATE vec = SVECTOR::FROM_STRING('[8.0, 8.0, 8.0, 8.0]');
+SELECT id, payload FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[8.0, 8.0, 8.0, 8.0]')) LIMIT 1;
 id	payload
 3	replaced
 # A REPLACE with no conflict is a plain INSERT.
-REPLACE INTO docs VALUES (4, '[4.0, 4.0, 4.0, 4.0]', 'four');
+REPLACE INTO docs VALUES (4, SVECTOR::FROM_STRING('[4.0, 4.0, 4.0, 4.0]'), 'four');
 # Every row, nearest first: the index holds exactly the current vectors.
-SELECT id, payload FROM docs ORDER BY L2_DISTANCE(vec, '[0.0, 0.0, 0.0, 0.0]') LIMIT 10;
+SELECT id, payload FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[0.0, 0.0, 0.0, 0.0]')) LIMIT 10;
 id	payload
 4	four
 3	replaced
