@@ -32,7 +32,7 @@ SELECT L2_DISTANCE(a.v, b.v) AS dist
 FROM t a, t b WHERE a.id = 7 AND b.id = 8;
 dist
 0
-PREPARE s FROM 'INSERT INTO t VALUES (?, SVECTOR::from_binary(?))';
+PREPARE s FROM 'INSERT INTO t VALUES (?, ?)';
 SET @id = 9, @v = 0x0000803F000000400000404000008040;
 EXECUTE s USING @id, @v;
 DEALLOCATE PREPARE s;
@@ -40,10 +40,30 @@ SELECT L2_DISTANCE(a.v, b.v) AS dist
 FROM t a, t b WHERE a.id = 9 AND b.id = 2;
 dist
 0
+PREPARE s FROM 'INSERT INTO t VALUES (?, SVECTOR::from_binary(?))';
+SET @id = 11, @v = 0x0000803F000000400000404000008040;
+EXECUTE s USING @id, @v;
+DEALLOCATE PREPARE s;
+SELECT L2_DISTANCE(a.v, b.v) AS dist
+FROM t a, t b WHERE a.id = 11 AND b.id = 2;
+dist
+0
+INSERT INTO t VALUES (12, _binary '[1.0, 2.0, 3.0, 4.0]');
+ERROR HY000: Incorrect SVECTOR value: '0x5B312E302C20322E302C20332E302C20...' for column 'v' at row 1
+INSERT INTO t VALUES (12, SVECTOR::from_string(_binary '[1.0, 2.0, 3.0, 4.0]'));
+SELECT L2_DISTANCE(a.v, b.v) AS dist
+FROM t a, t b WHERE a.id = 12 AND b.id = 2;
+dist
+0
 CREATE TABLE raw (id INT PRIMARY KEY, b VARBINARY(16));
 INSERT INTO raw VALUES (10, X'0000803F000000400000404000008040');
 INSERT INTO t SELECT id, b FROM raw;
-ERROR HY000: Incorrect SVECTOR value: '0x0000803F000000400000404000008040' for column 'v' at row 1
+SELECT L2_DISTANCE(a.v, b.v) AS dist
+FROM t a, t b WHERE a.id = 10 AND b.id = 2;
+dist
+0
+DELETE FROM raw;
+INSERT INTO raw VALUES (13, X'0000803F000000400000404000008040');
 INSERT INTO t SELECT id, SVECTOR::from_binary(b) FROM raw;
 ERROR HY000: Invalid value in column 'SVECTOR::from_binary(b)' of type 'vsql_vector.SVECTOR' at row 1: check server log for details
 DROP TABLE raw;
