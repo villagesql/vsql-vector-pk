@@ -111,11 +111,11 @@ CREATE TABLE embeddings (
 ALTER TABLE embeddings ADD COLUMN vec2 SVECTOR(4) NULL;
 
 -- Insert vectors (number of elements must match the declared dimension)
-INSERT INTO embeddings VALUES (1, '[1.0, 2.0, 3.0, 4.0]', NULL);  -- reference
-INSERT INTO embeddings VALUES (2, '[1.0, 2.0, 3.0, 5.0]', NULL);  -- L1 dist from id=1: 1
-INSERT INTO embeddings VALUES (3, '[1.0, 2.0, 5.0, 4.0]', NULL);  -- L1 dist from id=1: 2
-INSERT INTO embeddings VALUES (4, '[2.0, 4.0, 6.0, 8.0]', NULL);  -- L1 dist from id=1: 10
-INSERT INTO embeddings VALUES (5, '[9.0, 8.0, 7.0, 6.0]', NULL);  -- L1 dist from id=1: 20
+INSERT INTO embeddings VALUES (1, SVECTOR::FROM_STRING('[1.0, 2.0, 3.0, 4.0]'), NULL);  -- reference
+INSERT INTO embeddings VALUES (2, SVECTOR::FROM_STRING('[1.0, 2.0, 3.0, 5.0]'), NULL);  -- L1 dist from id=1: 1
+INSERT INTO embeddings VALUES (3, SVECTOR::FROM_STRING('[1.0, 2.0, 5.0, 4.0]'), NULL);  -- L1 dist from id=1: 2
+INSERT INTO embeddings VALUES (4, SVECTOR::FROM_STRING('[2.0, 4.0, 6.0, 8.0]'), NULL);  -- L1 dist from id=1: 10
+INSERT INTO embeddings VALUES (5, SVECTOR::FROM_STRING('[9.0, 8.0, 7.0, 6.0]'), NULL);  -- L1 dist from id=1: 20
 ```
 
 ### SQL Function Reference
@@ -142,12 +142,19 @@ INSERT INTO embeddings VALUES (5, '[9.0, 8.0, 7.0, 6.0]', NULL);  -- L1 dist fro
 
 Both arguments to a distance/similarity function must have the same dimension. All functions return NULL if either argument is NULL.
 
-A vector can also be given in binary form: a value in the binary charset (a
-`_binary` literal, a hex literal such as `0x...` or `X'...'`, a bit literal, a
-binary prepared-statement parameter, a `VARBINARY` column) is read as its
-little-endian float32 elements with no header, which is what
-`numpy.asarray(v, '<f4').tobytes()` produces. This is much cheaper for a client
-to build than a decimal literal:
+SVECTOR's primary form is binary, as for MySQL's `VECTOR`: its little-endian
+float32 elements with no header, which is what
+`numpy.asarray(v, '<f4').tobytes()` produces.
+
+- A value in the binary charset is read as that form: a hex literal such as
+  `0x...` or `X'...'`, a `_binary` literal, a prepared-statement parameter bound
+  as bytes, a `VARBINARY` column. This is much cheaper for a client to build than
+  a decimal literal.
+- Text, such as `'[1.0, 2.0, 3.0, 4.0]'`, goes in only through
+  `SVECTOR::FROM_STRING()`. A string in a text charset given directly is an
+  error.
+- `SELECT vec` returns the binary form. `SVECTOR::TO_STRING(vec)` or
+  `VECTOR_FORMAT(vec, n)` gives the text form.
 
 ```sql
 -- The query vector [1.0, 2.0, 3.0, 4.0] in binary form.
@@ -170,15 +177,15 @@ FROM embeddings a, embeddings b
 WHERE a.id = 1 AND b.id = 2;
 
 -- Nearest-neighbour search by L1 distance, with the query vector given inline
--- as a string constant.
-SELECT id, L1_DISTANCE(vec, '[1.0, 2.0, 3.0, 4.0]') AS dist
+-- as text.
+SELECT id, L1_DISTANCE(vec, SVECTOR::FROM_STRING('[1.0, 2.0, 3.0, 4.0]')) AS dist
 FROM embeddings
 ORDER BY dist ASC
 LIMIT 2;
 -- Expected result: id=1 dist=0, id=2 dist=1
 
 -- Update a vector value (allowed only when the column has no HNSW index)
-UPDATE embeddings SET vec = '[0.5, 0.5, 0.5, 0.5]' WHERE id = 1;
+UPDATE embeddings SET vec = SVECTOR::FROM_STRING('[0.5, 0.5, 0.5, 0.5]') WHERE id = 1;
 
 -- Delete a row containing a vector (allowed only when the column has no HNSW index)
 DELETE FROM embeddings WHERE id = 2;
@@ -227,7 +234,7 @@ distance function matching the index's operator class:
 ```sql
 SELECT id
 FROM docs
-ORDER BY L2_DISTANCE(vec, '[1.0, 2.0, 3.0, 4.0]')
+ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[1.0, 2.0, 3.0, 4.0]'))
 LIMIT 10;
 ```
 
@@ -238,12 +245,12 @@ never served by the index:
 ```sql
 SELECT id
 FROM docs
-ORDER BY NEGATIVE_INNER_PRODUCT(vec, '[1.0, 2.0, 3.0, 4.0]')
+ORDER BY NEGATIVE_INNER_PRODUCT(vec, SVECTOR::FROM_STRING('[1.0, 2.0, 3.0, 4.0]'))
 LIMIT 10;
 ```
 
-The query vector must be a string literal, as shown. A placeholder (`?`) or a
-user variable in its place fails with `ERROR 3219`.
+The query vector must be a constant, such as `SVECTOR::FROM_STRING('[...]')` or a
+hex literal, or a placeholder (`?`) bound to the binary form.
 
 #### Query-time tuning: `vsql_vector.ef_search`
 
@@ -263,7 +270,7 @@ SET SESSION vsql_vector.ef_search = 200;
 
 SELECT id
 FROM docs
-ORDER BY L2_DISTANCE(vec, '[1.0, 2.0, 3.0, 4.0]')
+ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[1.0, 2.0, 3.0, 4.0]'))
 LIMIT 10;
 ```
 
@@ -288,7 +295,7 @@ recover such rows, at the cost of a slower search; it is not a guarantee.
 SELECT id
 FROM docs
 WHERE id > 1000
-ORDER BY L2_DISTANCE(vec, '[1.0, 2.0, 3.0, 4.0]')
+ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[1.0, 2.0, 3.0, 4.0]'))
 LIMIT 10;
 ```
 

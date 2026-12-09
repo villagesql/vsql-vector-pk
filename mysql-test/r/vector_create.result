@@ -45,16 +45,17 @@ vector_nullable_test	CREATE TABLE `vector_nullable_test` (
   `embedding` vsql_vector.SVECTOR(6) DEFAULT NULL,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
-# Test creating table with default values
+# Test creating table with default values. A DEFAULT is a literal of the
+# binary form, [1,2,3,4,5,6] here, since text is not accepted for SVECTOR.
 CREATE TABLE vector_default_test (
 id INT PRIMARY KEY,
-embedding SVECTOR(6) DEFAULT '[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]'
+embedding SVECTOR(6) DEFAULT 0x0000803F0000004000004040000080400000A0400000C040
 ) ENGINE=InnoDB;
 SHOW CREATE TABLE vector_default_test;
 Table	Create Table
 vector_default_test	CREATE TABLE `vector_default_test` (
   `id` int NOT NULL,
-  `embedding` vsql_vector.SVECTOR(6) DEFAULT '[1,2,3,4,5,6]',
+  `embedding` vsql_vector.SVECTOR(6) DEFAULT 0x0000803F0000004000004040000080400000A0400000C040,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
 # Drop tables

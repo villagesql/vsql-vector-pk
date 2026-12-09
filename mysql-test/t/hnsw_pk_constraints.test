@@ -53,8 +53,8 @@ CREATE TABLE t_fit (
   INDEX idx_v (v) USING EXTENDED(hnsw)
 ) ENGINE=InnoDB;
 
-INSERT INTO t_fit VALUES (REPEAT('x', 8), '[1.0, 2.0, 3.0, 4.0]');
-INSERT INTO t_fit VALUES (REPEAT('y', 64), '[5.0, 6.0, 7.0, 8.0]');
+INSERT INTO t_fit VALUES (REPEAT('x', 8), SVECTOR::FROM_STRING('[1.0, 2.0, 3.0, 4.0]'));
+INSERT INTO t_fit VALUES (REPEAT('y', 64), SVECTOR::FROM_STRING('[5.0, 6.0, 7.0, 8.0]'));
 # Count via the primary key: a bare scan would pick the custom index, which is
 # not directly scannable.
 SELECT COUNT(*) AS rows_after_insert FROM t_fit FORCE INDEX (PRIMARY);

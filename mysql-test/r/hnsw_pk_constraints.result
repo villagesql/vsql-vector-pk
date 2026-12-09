@@ -51,8 +51,8 @@ k VARBINARY(64) NOT NULL PRIMARY KEY,
 v SVECTOR(4) NOT NULL,
 INDEX idx_v (v) USING EXTENDED(hnsw)
 ) ENGINE=InnoDB;
-INSERT INTO t_fit VALUES (REPEAT('x', 8), '[1.0, 2.0, 3.0, 4.0]');
-INSERT INTO t_fit VALUES (REPEAT('y', 64), '[5.0, 6.0, 7.0, 8.0]');
+INSERT INTO t_fit VALUES (REPEAT('x', 8), SVECTOR::FROM_STRING('[1.0, 2.0, 3.0, 4.0]'));
+INSERT INTO t_fit VALUES (REPEAT('y', 64), SVECTOR::FROM_STRING('[5.0, 6.0, 7.0, 8.0]'));
 SELECT COUNT(*) AS rows_after_insert FROM t_fit FORCE INDEX (PRIMARY);
 rows_after_insert
 2
