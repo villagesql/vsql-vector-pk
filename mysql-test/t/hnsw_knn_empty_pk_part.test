@@ -3,7 +3,6 @@
 # primary key to the server, and an empty part must reach it as a zero-length
 # value, not as NULL, or the row lookup finds nothing and the row is lost.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_vector;
 
 --echo #
@@ -41,5 +40,3 @@ ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[1,2,3,4]')) LIMIT 3;
 DROP TABLE t2;
 
 UNINSTALL EXTENSION vsql_vector;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

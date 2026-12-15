@@ -1,5 +1,4 @@
 # Install vsql-vector extension
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_vector;
 
 --replace_result $MYSQLTEST_VARDIR MYSQLTEST_VARDIR
@@ -103,5 +102,3 @@ SELECT id, VECTOR_FORMAT(vec, 2) AS vec FROM embeddings ORDER BY id;
 DROP TABLE embeddings;
 
 UNINSTALL EXTENSION vsql_vector;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

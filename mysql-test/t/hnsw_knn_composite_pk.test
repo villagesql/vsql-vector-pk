@@ -7,7 +7,6 @@
 # the round trip end to end: the nearest-neighbor ordering returns the correct
 # rows, identified by their (a, b) primary key.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_vector;
 
 CREATE TABLE docs (
@@ -39,5 +38,3 @@ SELECT a, b FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[1.0, 2.0,
 DROP TABLE docs;
 
 UNINSTALL EXTENSION vsql_vector;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

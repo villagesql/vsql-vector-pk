@@ -1,5 +1,4 @@
 # Install vsql-svector extension
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_vector;
 
 --replace_result $MYSQLTEST_VARDIR MYSQLTEST_VARDIR
@@ -113,5 +112,3 @@ CREATE TABLE t_over (
 --echo # Boundary test completed
 
 UNINSTALL EXTENSION vsql_vector;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

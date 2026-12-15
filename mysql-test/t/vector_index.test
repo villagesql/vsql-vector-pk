@@ -1,5 +1,4 @@
 # Install vsql-vector extension
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_vector;
 
 ########################################################################
@@ -39,5 +38,3 @@ DROP TABLE t3;
 --echo # SVECTOR index test completed
 
 UNINSTALL EXTENSION vsql_vector;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

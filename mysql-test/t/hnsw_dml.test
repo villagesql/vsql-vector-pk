@@ -9,7 +9,6 @@
 #   5. Upserts (REPLACE, INSERT ... ON DUPLICATE KEY UPDATE) that resolve to a
 #      delete/update on a conflicting row, and a REPLACE that just inserts.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_vector;
 
 CREATE TABLE docs (
@@ -75,5 +74,3 @@ SELECT id, payload FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[0.
 --echo # HNSW DML test completed
 DROP TABLE docs;
 UNINSTALL EXTENSION vsql_vector;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

@@ -1,4 +1,3 @@
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_vector;
 CREATE TABLE docs (
 k_vc  VARCHAR(75) CHARACTER SET utf8mb4 NOT NULL,
@@ -86,5 +85,3 @@ three
 two
 DROP TABLE docs;
 UNINSTALL EXTENSION vsql_vector;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

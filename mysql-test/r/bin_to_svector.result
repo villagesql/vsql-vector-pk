@@ -1,4 +1,3 @@
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_vector;
 CREATE TABLE t (
 id INT PRIMARY KEY,
@@ -94,5 +93,3 @@ id	dist
 DROP TABLE t2;
 # binary ingest test completed
 UNINSTALL EXTENSION vsql_vector;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

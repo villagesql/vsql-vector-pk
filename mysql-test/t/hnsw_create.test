@@ -2,7 +2,6 @@
 # vsql_vector extension: CREATE TABLE with inline indexes, CREATE INDEX,
 # ALTER TABLE ADD/DROP INDEX, DROP INDEX, and DROP TABLE.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_vector;
 
 --echo # --- Initial state: empty ---
@@ -92,5 +91,3 @@ DROP TABLE t2;
 --echo # HNSW create/drop index lifecycle test completed
 
 UNINSTALL EXTENSION vsql_vector;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

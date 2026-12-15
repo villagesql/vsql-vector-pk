@@ -13,7 +13,6 @@
 # packer reserves comes from the InnoDB descriptor, not the type name -- both
 # kinds appear in this key.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_vector;
 
 # Composite PK, variable-length column first, fixed/variable interleaved, with a
@@ -100,5 +99,3 @@ SELECT tag FROM docs
 DROP TABLE docs;
 
 UNINSTALL EXTENSION vsql_vector;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

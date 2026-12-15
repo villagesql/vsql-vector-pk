@@ -15,7 +15,6 @@
 
 --source include/villagesql/not_implemented.inc
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_vector;
 
 --echo # --- Empty table: standalone CREATE INDEX succeeds ---
@@ -45,5 +44,3 @@ DROP TABLE t_ok;
 
 --echo # HNSW create-index-on-populated-table test completed
 UNINSTALL EXTENSION vsql_vector;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;
