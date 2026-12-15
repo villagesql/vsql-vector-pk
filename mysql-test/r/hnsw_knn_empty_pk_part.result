@@ -1,4 +1,3 @@
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_vector;
 #
 # Single-column primary key with an empty value
@@ -48,5 +47,3 @@ n
 3
 DROP TABLE t2;
 UNINSTALL EXTENSION vsql_vector;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

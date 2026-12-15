@@ -10,7 +10,6 @@
 #      optimizer rejects the default TRADITIONAL EXPLAIN format.
 #   2. Result correctness: the nearest-first order the plan produces.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_vector;
 
 CREATE TABLE t (
@@ -57,5 +56,3 @@ SELECT id FROM t WHERE id > 5 - 3 ORDER BY L2_DISTANCE(v, '[1,2,3,4]') LIMIT 10;
 
 DROP TABLE t;
 UNINSTALL EXTENSION vsql_vector;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

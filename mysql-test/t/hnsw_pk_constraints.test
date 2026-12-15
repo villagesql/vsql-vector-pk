@@ -10,7 +10,6 @@
 # CREATE TABLE, CREATE INDEX, and ALTER TABLE, and a key whose declared max fits
 # is accepted and rows insert.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_vector;
 
 --echo # ===================================================================
@@ -63,5 +62,3 @@ DROP TABLE t_fit;
 --echo # HNSW primary-key support test completed
 
 UNINSTALL EXTENSION vsql_vector;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

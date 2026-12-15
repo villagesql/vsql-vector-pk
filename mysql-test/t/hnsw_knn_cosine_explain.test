@@ -9,7 +9,6 @@
 # for the L2 counterpart and the plan-shape rationale (EXPLAIN FORMAT=TREE is
 # used because the hypergraph optimizer rejects the default TRADITIONAL format).
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_vector;
 
 CREATE TABLE t (
@@ -47,5 +46,3 @@ SELECT id FROM t WHERE id > 5 - 3 ORDER BY COSINE_DISTANCE(v, '[1,0,0,0]') LIMIT
 
 DROP TABLE t;
 UNINSTALL EXTENSION vsql_vector;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

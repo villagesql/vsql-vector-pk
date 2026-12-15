@@ -10,7 +10,6 @@
 # The vectors vary in magnitude as well as direction, since magnitude is what
 # separates inner product from cosine.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_vector;
 
 CREATE TABLE t (
@@ -62,5 +61,3 @@ while ($i <= 200)
 
 DROP TABLE t;
 UNINSTALL EXTENSION vsql_vector;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

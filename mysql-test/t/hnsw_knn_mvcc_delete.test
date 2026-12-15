@@ -9,7 +9,6 @@
 #     committed at all) leaves the row visible;
 #   - a locking read has no read view: a committed delete hides the row.
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_vector;
 
 CREATE TABLE docs (
@@ -66,5 +65,3 @@ COMMIT;
 --echo # HNSW MVCC delete test completed
 DROP TABLE docs;
 UNINSTALL EXTENSION vsql_vector;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;

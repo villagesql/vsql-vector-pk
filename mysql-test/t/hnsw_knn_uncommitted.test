@@ -14,7 +14,6 @@
 # Note: the transaction is committed, not rolled back -- ROLLBACK on a
 # custom-indexed table is not supported (the index insert cannot be undone).
 
-SET PERSIST vsql_allow_preview_extensions = ON;
 INSTALL EXTENSION vsql_vector;
 
 CREATE TABLE docs (
@@ -58,5 +57,3 @@ SELECT id FROM docs ORDER BY L2_DISTANCE(vec, '[1.0, 1.0, 1.0, 1.0]') LIMIT 10;
 --echo # HNSW uncommitted-row visibility test completed
 DROP TABLE docs;
 UNINSTALL EXTENSION vsql_vector;
-SET PERSIST vsql_allow_preview_extensions = OFF;
-RESET PERSIST vsql_allow_preview_extensions;
