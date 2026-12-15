@@ -147,7 +147,8 @@ static void svector_from_binary(MaybeParams<SVectorParams> &p,
   auto buf = out.buffer();
   const size_t need = sizeof(vef_storage_ref_t) + from.size();
   if (buf.size() < need) {
-    out.warning("svector_from_binary: buffer too small");
+    // Report the full size: the server grows the buffer and calls again.
+    out.set_length(need);
     return;
   }
   std::memset(buf.data(), 0, sizeof(vef_storage_ref_t));
@@ -711,8 +712,7 @@ constexpr auto SVECTOR = vsql::make_type<kSVectorTypeName>()
                              .max_persisted_length(kSVectorMaxPersistedLength)
 
                              // Data conversion and compare
-                             .params<SVectorParams, &SVectorParams::parse,
-                                     &SVectorParams::to_strings>()
+                             .params<SVectorParams>()
                              .from_string<svector_from_string>()
                              .from_binary<&svector_from_binary>()
                              .to_string<svector_to_string>()
