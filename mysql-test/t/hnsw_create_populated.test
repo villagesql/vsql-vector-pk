@@ -26,11 +26,11 @@ DROP TABLE t_empty;
 
 --echo # --- Populated table: CREATE INDEX builds the index over existing rows ---
 CREATE TABLE t_full (id INT PRIMARY KEY, v SVECTOR(4) NOT NULL);
-INSERT INTO t_full VALUES (1, '[1.0, 2.0, 3.0, 4.0]'), (2, '[5.0, 6.0, 7.0, 8.0]');
+INSERT INTO t_full VALUES (1, SVECTOR::FROM_STRING('[1.0, 2.0, 3.0, 4.0]')), (2, SVECTOR::FROM_STRING('[5.0, 6.0, 7.0, 8.0]'));
 CREATE INDEX idx ON t_full (v) USING EXTENDED(hnsw);
 
 --echo # --- The pre-existing rows are in the index: a KNN query returns them ---
-SELECT id FROM t_full ORDER BY L2_DISTANCE(v, '[1.0, 2.0, 3.0, 4.0]') LIMIT 2;
+SELECT id FROM t_full ORDER BY L2_DISTANCE(v, SVECTOR::FROM_STRING('[1.0, 2.0, 3.0, 4.0]')) LIMIT 2;
 DROP TABLE t_full;
 
 --echo # --- Incremental path: index at CREATE TABLE, then load rows ---
@@ -39,8 +39,8 @@ CREATE TABLE t_ok (
   v  SVECTOR(4) NOT NULL,
   INDEX idx (v hnsw_l2) USING EXTENDED(hnsw)
 ) ENGINE=InnoDB;
-INSERT INTO t_ok VALUES (1, '[1.0, 2.0, 3.0, 4.0]'), (2, '[5.0, 6.0, 7.0, 8.0]');
-SELECT id FROM t_ok ORDER BY L2_DISTANCE(v, '[1.0, 2.0, 3.0, 4.0]') LIMIT 1;
+INSERT INTO t_ok VALUES (1, SVECTOR::FROM_STRING('[1.0, 2.0, 3.0, 4.0]')), (2, SVECTOR::FROM_STRING('[5.0, 6.0, 7.0, 8.0]'));
+SELECT id FROM t_ok ORDER BY L2_DISTANCE(v, SVECTOR::FROM_STRING('[1.0, 2.0, 3.0, 4.0]')) LIMIT 1;
 DROP TABLE t_ok;
 
 --echo # HNSW create-index-on-populated-table test completed

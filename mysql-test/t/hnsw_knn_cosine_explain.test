@@ -25,25 +25,25 @@ CREATE TABLE t (
 #   id 3 [ 0, 1,0,0]  ->  90deg  -> 1      (orthogonal)
 #   id 4 [-1, 1,0,0]  -> 135deg  -> ~1.707
 #   id 5 [-1, 0,0,0]  -> 180deg  -> 2      (opposite)
-INSERT INTO t VALUES (1, '[1,0,0,0]');
-INSERT INTO t VALUES (2, '[1,1,0,0]');
-INSERT INTO t VALUES (3, '[0,1,0,0]');
-INSERT INTO t VALUES (4, '[-1,1,0,0]');
-INSERT INTO t VALUES (5, '[-1,0,0,0]');
+INSERT INTO t VALUES (1, SVECTOR::FROM_STRING('[1,0,0,0]'));
+INSERT INTO t VALUES (2, SVECTOR::FROM_STRING('[1,1,0,0]'));
+INSERT INTO t VALUES (3, SVECTOR::FROM_STRING('[0,1,0,0]'));
+INSERT INTO t VALUES (4, SVECTOR::FROM_STRING('[-1,1,0,0]'));
+INSERT INTO t VALUES (5, SVECTOR::FROM_STRING('[-1,0,0,0]'));
 
 --echo # --- Plan: a custom index distance scan on idx_v, no Sort/filesort ---
 EXPLAIN FORMAT=TREE
-  SELECT id FROM t ORDER BY COSINE_DISTANCE(v, '[1,0,0,0]') LIMIT 10;
+  SELECT id FROM t ORDER BY COSINE_DISTANCE(v, SVECTOR::FROM_STRING('[1,0,0,0]')) LIMIT 10;
 
 --echo # --- Result: nearest-first by angle -> 1, 2, 3, 4, 5 ---
-SELECT id FROM t ORDER BY COSINE_DISTANCE(v, '[1,0,0,0]') LIMIT 10;
+SELECT id FROM t ORDER BY COSINE_DISTANCE(v, SVECTOR::FROM_STRING('[1,0,0,0]')) LIMIT 10;
 
 --echo # --- LIMIT smaller than the row set: the 3 most-similar -> 1, 2, 3 ---
-SELECT id FROM t ORDER BY COSINE_DISTANCE(v, '[1,0,0,0]') LIMIT 3;
+SELECT id FROM t ORDER BY COSINE_DISTANCE(v, SVECTOR::FROM_STRING('[1,0,0,0]')) LIMIT 3;
 
 --echo # --- Filter above the scan: id > 2 leaves {3,4,5}; nearest-first 3, 4, 5.
 --echo # --- (5 - 3, not a bare literal, keeps this a filter above the scan.) ---
-SELECT id FROM t WHERE id > 5 - 3 ORDER BY COSINE_DISTANCE(v, '[1,0,0,0]') LIMIT 10;
+SELECT id FROM t WHERE id > 5 - 3 ORDER BY COSINE_DISTANCE(v, SVECTOR::FROM_STRING('[1,0,0,0]')) LIMIT 10;
 
 DROP TABLE t;
 UNINSTALL EXTENSION vsql_vector;
