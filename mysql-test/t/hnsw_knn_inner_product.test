@@ -50,14 +50,16 @@ while ($i <= 200)
 --echo #
 --eval EXPLAIN FORMAT=TREE SELECT id FROM t ORDER BY NEGATIVE_INNER_PRODUCT(v, $q) LIMIT 10
 
+# Rounded to 3 decimals: the exact value for id 59 is 5.63815, a tie at 4
+# decimals that rounds either way depending on the compiler's float codegen.
 --echo # Through the index:
---eval SELECT id, ROUND(INNER_PRODUCT(v, $q), 4) AS ip FROM t ORDER BY NEGATIVE_INNER_PRODUCT(v, $q) LIMIT 10
+--eval SELECT id, ROUND(INNER_PRODUCT(v, $q), 3) AS ip FROM t ORDER BY NEGATIVE_INNER_PRODUCT(v, $q) LIMIT 10
 
 --echo # Brute force (primary key scan and sort):
---eval SELECT id, ROUND(INNER_PRODUCT(v, $q), 4) AS ip FROM t FORCE INDEX (PRIMARY) ORDER BY NEGATIVE_INNER_PRODUCT(v, $q) LIMIT 10
+--eval SELECT id, ROUND(INNER_PRODUCT(v, $q), 3) AS ip FROM t FORCE INDEX (PRIMARY) ORDER BY NEGATIVE_INNER_PRODUCT(v, $q) LIMIT 10
 
 --echo # INNER_PRODUCT DESC (brute force):
---eval SELECT id, ROUND(INNER_PRODUCT(v, $q), 4) AS ip FROM t ORDER BY INNER_PRODUCT(v, $q) DESC LIMIT 10
+--eval SELECT id, ROUND(INNER_PRODUCT(v, $q), 3) AS ip FROM t ORDER BY INNER_PRODUCT(v, $q) DESC LIMIT 10
 
 DROP TABLE t;
 UNINSTALL EXTENSION vsql_vector;
