@@ -144,7 +144,7 @@ bool GraphOperations<Graph>::insert(const NodeData &new_node_data,
       // (storage reserves room for that many), so selecting only M there
       // leaves layer 0 at half its intended connectivity, which has to be
       // paid for with a wider search frontier.
-      if (consume_heuristic(layer, m_graph.Mmax(level), neighbours,
+      if (consume_heuristic(layer, m_graph.M(), neighbours,
                             &candidates)) {
         return true;
       }

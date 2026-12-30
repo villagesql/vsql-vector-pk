@@ -113,7 +113,7 @@ public:
   static constexpr ExtendCandidates SHOULD_EXTEND_CANDIDATES =
       ExtendCandidates::No;
   static constexpr KeepPrunedConnections SHOULD_KEEP_PRUNED_CONNECTIONS =
-      KeepPrunedConnections::Yes;
+      KeepPrunedConnections::No;
 
   GraphOperations(Graph &graph) : m_graph(graph) {};
 
