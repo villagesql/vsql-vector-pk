@@ -70,8 +70,8 @@ struct RootPage {
 
 public:
   // Root Page format - Version-1
-  // [Page Header] [N] [Segment Header] [Version] [Type]
-  // |-----38-----|-1-|-----N x 10-----|----1----|--1--|
+  // [Page Header] [N] [Segment Header] [Marker] [Version] [Type]
+  // |-----38-----|-1-|-----N x 10-----|---8----|----1----|--1--|
   //
   // [Metadata Len(M)] [Storage Metadata]
   // |--------1-------|--------M---------|
@@ -113,7 +113,8 @@ public:
 
   inline Page::Offset version_off() const {
     return Page::HEADER_SIZE + Segment::NUM_SEGMENTS_SIZE +
-           static_cast<Page::Offset>(Segment::HEADER_SIZE) * m_num_segments;
+           static_cast<Page::Offset>(Segment::HEADER_SIZE) * m_num_segments +
+           Segment::MARKER_SIZE;
   }
   inline Page::Offset page_type_off() const {
     return version_off() + VERSION_LEN;

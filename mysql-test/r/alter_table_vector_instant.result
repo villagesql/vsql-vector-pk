@@ -24,7 +24,7 @@ t1	CREATE TABLE `t1` (
 INSERT INTO t1 VALUES (5, 'row5', 50);
 # Add a SVECTOR column
 ALTER TABLE t1 ADD COLUMN vec SVECTOR(4), ALGORITHM = INSTANT;
-ERROR HY000: ALGORITHM=INSTANT is not supported for columns with extended storage.
+ERROR HY000: Custom column: Column store is not supported for ALGORITHM=INSTANT, as used by column 'vec'.
 ALTER TABLE t1 ADD COLUMN vec SVECTOR(4);
 SHOW CREATE TABLE t1;
 Table	Create Table
@@ -68,7 +68,7 @@ id	name	vec
 INSERT INTO t1 VALUES (7, 'row7', SVECTOR::FROM_STRING('[2.0, 2.0, 2.0, 2.0]'));
 # Drop the SVECTOR column
 ALTER TABLE t1 DROP COLUMN vec, ALGORITHM = INSTANT;
-ERROR HY000: ALGORITHM=INSTANT is not supported for columns with extended storage.
+ERROR HY000: Custom column: Column store is not supported for ALGORITHM=INSTANT, as used by column 'vec'.
 ALTER TABLE t1 DROP COLUMN vec;
 SHOW CREATE TABLE t1;
 Table	Create Table
