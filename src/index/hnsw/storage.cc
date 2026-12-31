@@ -430,11 +430,10 @@ bool LevelStore::fetch(MtrCtx::Ref mtr, NID id, bool for_update,
                        uint32_t err_len, NodeField mask, IncomingFilter filter,
                        const ScratchChunkIds *slots) {
   Column::Data col_data;
-  Column::Data rowid_prefix;
   Segment::TrxRef trx_ref;
   Segment::TrxRef delete_trx_ref;
-  if (m_store.fetch(mtr, id.column_ref(), for_update, col_data, rowid_prefix,
-                    trx_ref, delete_trx_ref, err, err_len))
+  if (m_store.fetch(mtr, id.column_ref(), for_update, col_data, trx_ref,
+                    delete_trx_ref, err, err_len))
     return true;
 
   const auto *base = reinterpret_cast<const std::byte *>(col_data.data);
@@ -518,11 +517,10 @@ bool LevelStore::fetch(MtrCtx::Ref mtr, NID id, bool for_update,
                        uint32_t err_len, OverflowField mask,
                        const ScratchChunkIds *slots) {
   Column::Data col_data;
-  Column::Data rowid_prefix;
   Segment::TrxRef trx_ref;
   Segment::TrxRef delete_trx_ref;
-  if (m_overflow.fetch(mtr, id.column_ref(), for_update, col_data, rowid_prefix,
-                       trx_ref, delete_trx_ref, err, err_len))
+  if (m_overflow.fetch(mtr, id.column_ref(), for_update, col_data, trx_ref,
+                       delete_trx_ref, err, err_len))
     return true;
 
   const auto *base = reinterpret_cast<const std::byte *>(col_data.data);
@@ -610,12 +608,10 @@ bool IndexStore::read_pkey(NID nid,
     if (entry.pk_len == PkLayout::kSpillMarker) {
       ColumnStore &pk_store = m_multi_store.m_stores[S_PK_STORE_INDEX];
       Column::Data col_data;
-      Column::Data rowid_prefix;
       Segment::TrxRef trx_ref;
       Segment::TrxRef delete_trx_ref;
       failed = pk_store.fetch(mtr, entry.pk_spill_ref, /*for_update=*/false,
-                              col_data, rowid_prefix, trx_ref, delete_trx_ref,
-                              err, err_len);
+                              col_data, trx_ref, delete_trx_ref, err, err_len);
       if (!failed)
         m_pk_layout.unpack(col_data.data, out_parts);
     } else {
