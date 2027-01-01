@@ -119,6 +119,10 @@ bool IndexGraph::resolve_node_data(VID vid, ScratchBytes &buf, NodeData &out) {
   // The server fills the vector data into the buffer it is handed, so out
   // arrives pointing at buf, sized from the indexed column's maximum length --
   // which every stored vector fits in by construction.
+  // Before the record is read, so a fill of a record that a delete mark
+  // overtakes is refused (see VectorCache).
+  const uint64_t generation =
+      m_vector_cache != nullptr ? m_vector_cache->fill_generation(vid) : 0;
   out.data.data = reinterpret_cast<const unsigned char *>(buf.data());
   out.data.length = static_cast<uint32_t>(buf.size());
   if (m_index.get_key_data(VECTOR_KEY_POS,
@@ -140,7 +144,7 @@ bool IndexGraph::resolve_node_data(VID vid, ScratchBytes &buf, NodeData &out) {
   uint32_t dim = 0;
   if (m_dist.stored_floats(out.data, floats, dim, m_ctx.m_error))
     return true;
-  const quant::QData *q = m_vector_cache->insert(vid, floats, out.trx_ref);
+  const quant::QData *q = m_vector_cache->insert(vid, floats, out.trx_ref, generation);
   if (q == nullptr) {
     // The cache is full and refused it. Leave out.data as the encoded bytes
     // already fetched: the comparison runs the f32 kernel against this vector,
