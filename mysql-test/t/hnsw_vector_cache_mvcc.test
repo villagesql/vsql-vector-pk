@@ -1,0 +1,92 @@
+# A KNN scan follows MVCC with the vector cache on.
+#
+# A cache hit skips the vector record, so it cannot read the record's
+# transaction refs. The cache keeps the writer's trx_ref with each entry and
+# admits only vectors that are not delete marked; delete marking retires the
+# entry before the deleting transaction commits. Each case below reads through
+# a warm cache:
+#   - a delete committed after a snapshot leaves the rows visible to it;
+#   - an uncommitted insert stays invisible to other readers even after the
+#     inserting session's own read has made its vector resident;
+#   - a rolled back delete leaves the row visible.
+
+INSTALL EXTENSION vsql_vector;
+
+SET @saved_cache_mode = @@GLOBAL.vsql_vector.cache_mode;
+SET GLOBAL vsql_vector.cache_mode = 1;
+
+CREATE TABLE docs (
+  id  INT PRIMARY KEY,
+  vec SVECTOR(4) NOT NULL,
+  INDEX idx_vec (vec hnsw_l2) USING EXTENDED(hnsw)
+) ENGINE=InnoDB;
+
+INSERT INTO docs VALUES
+  (1, SVECTOR::FROM_STRING('[1.0, 0.0, 0.0, 0.0]')),
+  (2, SVECTOR::FROM_STRING('[2.0, 0.0, 0.0, 0.0]')),
+  (3, SVECTOR::FROM_STRING('[3.0, 0.0, 0.0, 0.0]')),
+  (4, SVECTOR::FROM_STRING('[4.0, 0.0, 0.0, 0.0]')),
+  (5, SVECTOR::FROM_STRING('[5.0, 0.0, 0.0, 0.0]'));
+
+--let $knn = SELECT id FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[0.0, 0.0, 0.0, 0.0]')) LIMIT 3
+
+--echo # Warm the cache.
+--eval $knn
+SELECT VARIABLE_VALUE INTO @hits0 FROM performance_schema.global_status
+  WHERE VARIABLE_NAME = 'vsql_vector.cache_hits';
+
+--echo # --- con1 takes a snapshot before the delete ---
+--connect (con1, localhost, root,,)
+START TRANSACTION WITH CONSISTENT SNAPSHOT;
+--eval $knn
+
+--connection default
+DELETE FROM docs WHERE id IN (1, 2);
+--echo # A new read sees the delete.
+--eval $knn
+
+--connection con1
+--echo # con1's snapshot predates the delete: the rows are still there.
+--eval $knn
+COMMIT;
+
+--echo # --- con1 inserts id=6 nearest to the query, without committing ---
+START TRANSACTION;
+INSERT INTO docs VALUES (6, SVECTOR::FROM_STRING('[0.5, 0.0, 0.0, 0.0]'));
+--echo # con1 sees its own insert; this read makes its vector resident.
+--eval $knn
+
+--connection default
+--echo # The uncommitted insert is not visible to default, though resident.
+--eval $knn
+
+--connection con1
+ROLLBACK;
+
+--connection default
+--eval $knn
+
+--echo # --- con1 deletes id=3 and rolls back ---
+--connection con1
+START TRANSACTION;
+DELETE FROM docs WHERE id = 3;
+--eval $knn
+--connection default
+--echo # The uncommitted delete is not visible to default.
+--eval $knn
+--connection con1
+ROLLBACK;
+--disconnect con1
+
+--connection default
+--echo # After the rollback id=3 is back for everyone.
+--eval $knn
+
+--echo # The reads above were served by the cache.
+SELECT VARIABLE_VALUE - @hits0 > 0 AS cache_hits
+  FROM performance_schema.global_status
+  WHERE VARIABLE_NAME = 'vsql_vector.cache_hits';
+
+DROP TABLE docs;
+SET GLOBAL vsql_vector.cache_mode = @saved_cache_mode;
+UNINSTALL EXTENSION vsql_vector;
