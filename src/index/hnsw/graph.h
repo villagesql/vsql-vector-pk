@@ -26,6 +26,7 @@
 
 #include "decoded_vector_cache.h"
 #include "distance_evaluator.h"
+#include "prefetch_config.h"
 #include "vector_cache.h"
 #include "hnsw.h"
 #include "storage.h"

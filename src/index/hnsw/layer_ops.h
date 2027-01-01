@@ -31,8 +31,8 @@
 #include <variant>
 #include <vector>
 
+#include "prefetch_config.h"
 #include "stats.h"
-#include "vector_cache.h"
 
 namespace svector::hnsw {
 
