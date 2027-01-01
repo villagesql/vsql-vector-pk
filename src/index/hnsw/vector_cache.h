@@ -157,6 +157,14 @@ namespace svector::hnsw {
 #endif
 inline constexpr uintptr_t kPrefetchEntryLines = VSQL_VECTOR_PREFETCH_LINES;
 
+// 1: prefetch_entry() loads the lines past the first kPrefetchEntryLines into
+// L2 only, instead of leaving them to the hardware prefetcher. Set at build
+// time, for measuring: -DVSQL_VECTOR_PREFETCH_REST_L2=1.
+#ifndef VSQL_VECTOR_PREFETCH_REST_L2
+#define VSQL_VECTOR_PREFETCH_REST_L2 0
+#endif
+inline constexpr bool kPrefetchEntryRestL2 = VSQL_VECTOR_PREFETCH_REST_L2;
+
 class VectorCache {
 public:
   // `padded_dim` is the quantized vector length every entry is built to (see
@@ -203,16 +211,24 @@ public:
   // which peek() or get() returned, or the whole entry when that is 0. The
   // kernel reads an entry end to end, so after the first lines the hardware
   // prefetcher can stream the rest; each software prefetch beyond that costs
-  // an instruction and a fill buffer.
+  // an instruction and a fill buffer. With kPrefetchEntryRestL2 the rest is
+  // loaded into L2, so it starts early without taking L1 space from the
+  // entries compared before it.
   void prefetch_entry(const quant::QData *q) const {
     constexpr uintptr_t kLine = 64;
     const auto begin = reinterpret_cast<uintptr_t>(q) & ~(kLine - 1);
-    auto end = reinterpret_cast<uintptr_t>(q) + m_entry_bytes;
+    const auto end = reinterpret_cast<uintptr_t>(q) + m_entry_bytes;
+    auto head_end = end;
     if (kPrefetchEntryLines > 0) {
-      end = std::min(end, begin + kPrefetchEntryLines * kLine);
+      head_end = std::min(end, begin + kPrefetchEntryLines * kLine);
     }
-    for (uintptr_t p = begin; p < end; p += kLine) {
+    for (uintptr_t p = begin; p < head_end; p += kLine) {
       __builtin_prefetch(reinterpret_cast<const void *>(p));
+    }
+    if constexpr (kPrefetchEntryRestL2) {
+      for (uintptr_t p = head_end; p < end; p += kLine) {
+        __builtin_prefetch(reinterpret_cast<const void *>(p), 0, 2);
+      }
     }
   }
 
