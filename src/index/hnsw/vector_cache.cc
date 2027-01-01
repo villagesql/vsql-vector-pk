@@ -128,18 +128,19 @@ const quant::QData *VectorCache::get(VID vid, TrxRef &trx_ref) {
 }
 
 
+uint64_t VectorCache::fill_generation(VID vid) const {
+  return m_generation[generation_stripe(vid.value)].load(
+      std::memory_order_acquire);
+}
+
 const quant::QData *VectorCache::insert(VID vid, const float *src,
-                                        TrxRef trx_ref) {
+                                        TrxRef trx_ref, uint64_t generation) {
   // Budget below one entry: nothing can ever become resident, so every insert
   // is a refusal.
   if (m_capacity == 0) {
     stat_add(vcache_admissions_refused, 1);
     return nullptr;
   }
-
-  // Only ever reached after get() missed, so the vid must not be resident --
-  // a second fill would rewrite a slot a caller may be reading.
-  assert(probe(vid.value)->vid.load(std::memory_order_relaxed) != vid.value);
 
   // Claim a slot. fetch_add is what makes ownership exclusive without a lock:
   // whatever else is filling concurrently, no two threads get the same index.
@@ -157,21 +158,38 @@ const quant::QData *VectorCache::insert(VID vid, const float *src,
     return nullptr;
   }
 
-  m_meta[slot].occupied = true;
-  m_meta[slot].vid = vid.value;
-  m_live.fetch_add(1, std::memory_order_relaxed);
-  stat_add(vcache_resident_bytes, static_cast<long long>(m_entry_bytes));
-
   // Fill the slot BEFORE publishing it. index_insert()'s release store is what
   // makes these bytes visible to a reader that later finds the key.
   auto *q = slot_data(slot);
   quant::quantize(src, m_dim, m_padded_dim, q);
+
+  std::lock_guard lock(m_fill_mutex);
+  // Another thread missed the same vid and published it first: use its entry.
+  // The slot claimed above stays unused, as a retired slot does.
+  Bucket *b = probe(vid.value);
+  if (b->vid.load(std::memory_order_relaxed) == vid.value) {
+    return slot_data(b->slot);
+  }
+  // vid was invalidated after the caller read its record, which may predate a
+  // delete mark.
+  if (m_generation[generation_stripe(vid.value)].load(
+          std::memory_order_relaxed) != generation) {
+    stat_add(vcache_admissions_refused, 1);
+    return nullptr;
+  }
+  m_meta[slot].occupied = true;
+  m_meta[slot].vid = vid.value;
+  m_live.fetch_add(1, std::memory_order_relaxed);
+  stat_add(vcache_resident_bytes, static_cast<long long>(m_entry_bytes));
   index_insert(vid.value, slot, trx_ref);
   return q;
 }
 
 void VectorCache::invalidate(VID vid) {
   if (m_capacity == 0) return;
+  std::lock_guard lock(m_fill_mutex);
+  m_generation[generation_stripe(vid.value)].fetch_add(
+      1, std::memory_order_release);
   Bucket *b = probe(vid.value);
   if (b->vid.load(std::memory_order_acquire) != vid.value) return;
   const uint32_t slot = b->slot;

@@ -106,8 +106,16 @@
 //     takes the miss path, or sees it and is guaranteed finished bytes.
 //
 // invalidate() releases a tombstone the same way: a concurrent reader sees the
-// key or does not, and both are correct answers. It is already serialized
-// against other writers by the Level Operation Lock (see graph.h).
+// key or does not, and both are correct answers.
+//
+// Filling is serialized by m_fill_mutex, which insert() holds only to publish
+// and invalidate() holds throughout. Readers fill too (every miss on a
+// cache-enabled index), so two threads can miss the same vid at once; under
+// the mutex the second finds the first's entry and returns it, and no two
+// fills claim the same bucket. invalidate() also bumps the generation of the
+// vid's stripe, so a fill whose record was read before a delete mark was
+// written, but which publishes after the invalidation, is refused rather than
+// publishing a vector that looks not delete marked.
 //
 // Construction and replacement are serialized by a mutex in
 // IndexStore::vector_cache(), taken once per scan -- never during traversal
@@ -127,8 +135,10 @@
 #ifndef VILLAGESQL_VSQL_VECTOR_SRC_INDEX_HNSW_VECTOR_CACHE_H
 #define VILLAGESQL_VSQL_VECTOR_SRC_INDEX_HNSW_VECTOR_CACHE_H
 
+#include <array>
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <vector>
 
 #include "../../quantize.h"
@@ -150,12 +160,20 @@ public:
   // transaction that wrote the vector, or returns nullptr on a miss.
   const quant::QData *get(VID vid, TrxRef &trx_ref);
 
+  // The generation insert() checks for vid. Read it BEFORE reading the
+  // vector record whose floats will be passed to insert().
+  uint64_t fill_generation(VID vid) const;
+
   // Quantize `dim` floats at `src` and make the result resident for vid,
   // written by trx_ref, returning the entry. The vector must not be delete
-  // marked. Returns NULLPTR when the cache is full: nothing is evicted to make
-  // room, so the caller must quantize into its own buffer instead. A refusal
-  // is not an error.
-  const quant::QData *insert(VID vid, const float *src, TrxRef trx_ref);
+  // marked. `generation` is fill_generation(vid) from before the record was
+  // read: if vid was invalidated since, the record may be stale and the entry
+  // is refused. If another thread made vid resident meanwhile, its entry is
+  // returned. Returns NULLPTR when the entry is refused or the cache is full:
+  // nothing is evicted to make room, so the caller must use the stored form
+  // instead. A refusal is not an error.
+  const quant::QData *insert(VID vid, const float *src, TrxRef trx_ref,
+                             uint64_t generation);
 
   // Drop one entry: its vector is being delete marked or undeleted, or its
   // VID was freed and may be reused.
@@ -252,6 +270,15 @@ private:
     x *= 0x94d049bb133111ebULL;
     x ^= x >> 31;
     return x;
+  }
+
+  // Serializes fills and invalidations; never taken by get() or peek().
+  std::mutex m_fill_mutex;
+  // Bumped by invalidate() for every vid in a stripe; see fill_generation().
+  static constexpr size_t kGenerationStripes = 1024;
+  std::array<std::atomic<uint64_t>, kGenerationStripes> m_generation{};
+  static size_t generation_stripe(uint64_t vid) {
+    return static_cast<size_t>(mix(vid) & (kGenerationStripes - 1));
   }
 
   // Index probe: returns the bucket for vid, occupied or free to claim.

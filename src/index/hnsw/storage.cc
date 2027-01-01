@@ -1075,7 +1075,10 @@ bool mark_delete(StorageCtx *ctx, const Index &index, Segment::TrxRef trx_ref,
     return true;
 
   // A resident vector is taken as not delete marked (see VectorCache), so its
-  // entry is retired before the mark is written.
+  // entry is retired here, before the deleting transaction commits. The
+  // server marks the vector record in the column store before it marks the
+  // index, so a fill that read the record unmarked and publishes after this
+  // is refused by the generation check.
   store->invalidate_vector_cache(target.vid);
 
   // The mark belongs on every level's record for this vector, not just the

@@ -90,8 +90,8 @@ void test_entry_keeps_its_trx_ref() {
 
   // A hit hands back the writer it was admitted with, which the search uses
   // for visible() instead of reading the vector record.
-  assert(c.insert(vid(10), a.data(), 7) != nullptr);
-  assert(c.insert(vid(11), b.data(), 9) != nullptr);
+  assert(c.insert(vid(10), a.data(), 7, c.fill_generation(vid(10))) != nullptr);
+  assert(c.insert(vid(11), b.data(), 9, c.fill_generation(vid(11))) != nullptr);
   TrxRef t = 0;
   assert(c.get(vid(10), t) != nullptr && t == 7);
   assert(c.get(vid(11), t) != nullptr && t == 9);
@@ -102,18 +102,53 @@ void test_entry_keeps_its_trx_ref() {
   assert(c.get(vid(11), t) != nullptr && t == 9);
 }
 
+void test_second_fill_returns_the_first_entry() {
+  VectorCache c = make_cache(4);
+  const std::vector<float> a = vec(1);
+
+  // Two threads that both missed vid 10 both fill it: the second gets the
+  // entry the first published, and the cache holds one entry.
+  const uint64_t gen = c.fill_generation(vid(10));
+  const svector::quant::QData *first = c.insert(vid(10), a.data(), kTrx, gen);
+  assert(first != nullptr);
+  assert(c.insert(vid(10), a.data(), kTrx, gen) == first);
+  assert(c.entries() == 1);
+}
+
+void test_fill_overtaken_by_invalidate_is_refused() {
+  VectorCache c = make_cache(4);
+  const std::vector<float> a = vec(1), b = vec(2);
+
+  // The filler reads the generation, then the record; a delete mark of the
+  // vector invalidates it before the filler publishes. The fill is refused,
+  // as its record may predate the mark.
+  const uint64_t gen = c.fill_generation(vid(10));
+  c.invalidate(vid(10));
+  assert(c.insert(vid(10), a.data(), kTrx, gen) == nullptr);
+  assert(c.get(vid(10), g_trx) == nullptr);
+
+  // A fill that starts after the invalidation is admitted.
+  assert(c.insert(vid(10), a.data(), kTrx, c.fill_generation(vid(10))) !=
+         nullptr);
+  // A vid in another stripe is not affected, unless the stripes collide.
+  const uint64_t gen11 = c.fill_generation(vid(11));
+  c.invalidate(vid(12));
+  const bool same_stripe = c.fill_generation(vid(11)) != gen11;
+  assert((c.insert(vid(11), b.data(), kTrx, gen11) != nullptr) != same_stripe);
+}
+
 void test_fills_then_refuses() {
   VectorCache c = make_cache(3);
   const std::vector<float> a = vec(1), b = vec(2), d = vec(3), e = vec(4);
 
-  assert(c.insert(vid(10), a.data(), kTrx) != nullptr);
-  assert(c.insert(vid(11), b.data(), kTrx) != nullptr);
-  assert(c.insert(vid(12), d.data(), kTrx) != nullptr);
+  assert(c.insert(vid(10), a.data(), kTrx, c.fill_generation(vid(10))) != nullptr);
+  assert(c.insert(vid(11), b.data(), kTrx, c.fill_generation(vid(11))) != nullptr);
+  assert(c.insert(vid(12), d.data(), kTrx, c.fill_generation(vid(12))) != nullptr);
   assert(c.entries() == 3);
 
   // Full. The fourth insert is REFUSED rather than evicting one of the three:
   // a null return, and a resident set that does not change.
-  assert(c.insert(vid(13), e.data(), kTrx) == nullptr);
+  assert(c.insert(vid(13), e.data(), kTrx, c.fill_generation(vid(13))) == nullptr);
   assert(c.entries() == 3);
   assert(c.get(vid(13), g_trx) == nullptr);
 
@@ -132,7 +167,7 @@ void test_entry_is_written_once() {
   VectorCache c = make_cache(4);
   const std::vector<float> first = vec(1);
 
-  const svector::quant::QData *held = c.insert(vid(10), first.data(), kTrx);
+  const svector::quant::QData *held = c.insert(vid(10), first.data(), kTrx, c.fill_generation(vid(10)));
   assert(held != nullptr);
 
   // Snapshot the bytes, then fill the rest of the cache and overflow it.
@@ -142,7 +177,7 @@ void test_entry_is_written_once() {
 
   for (unsigned i = 2; i <= 8; ++i) {
     const std::vector<float> v = vec(i);
-    c.insert(vid(10 + i), v.data(), kTrx);
+    c.insert(vid(10 + i), v.data(), kTrx, c.fill_generation(vid(10 + i)));
   }
 
   assert(c.get(vid(10), g_trx) == held && "entry address moved");
@@ -157,9 +192,9 @@ void test_invalidate_retires_without_recycling() {
   VectorCache c = make_cache(3);
   const std::vector<float> a = vec(1), b = vec(2), d = vec(3), e = vec(4);
 
-  const svector::quant::QData *first = c.insert(vid(10), a.data(), kTrx);
-  c.insert(vid(11), b.data(), kTrx);
-  c.insert(vid(12), d.data(), kTrx);
+  const svector::quant::QData *first = c.insert(vid(10), a.data(), kTrx, c.fill_generation(vid(10)));
+  c.insert(vid(11), b.data(), kTrx, c.fill_generation(vid(11)));
+  c.insert(vid(12), d.data(), kTrx, c.fill_generation(vid(12)));
   assert(c.entries() == 3);
 
   c.invalidate(vid(10));
@@ -168,7 +203,7 @@ void test_invalidate_retires_without_recycling() {
 
   // The cache has a free entry's worth of residency but no free SLOT: all
   // three were handed out already, so this insert is refused.
-  assert(c.insert(vid(13), e.data(), kTrx) == nullptr);
+  assert(c.insert(vid(13), e.data(), kTrx, c.fill_generation(vid(13))) == nullptr);
   assert(c.entries() == 2);
 
   // The retired slot's bytes are untouched -- a reader holding `first` across
@@ -192,7 +227,7 @@ void test_probe_finds_keys_past_a_tombstone() {
   VectorCache c = make_cache(kN);
   for (unsigned i = 0; i < kN; ++i) {
     const std::vector<float> v = vec(i);
-    assert(c.insert(vid(1000 + i), v.data(), kTrx) != nullptr);
+    assert(c.insert(vid(1000 + i), v.data(), kTrx, c.fill_generation(vid(1000 + i))) != nullptr);
   }
   for (unsigned i = 0; i < kN; i += 2) c.invalidate(vid(1000 + i));
   assert(c.entries() == kN / 2);
@@ -212,7 +247,7 @@ void test_set_max_bytes_reports_rather_than_resizes() {
   // leaves it alone. The owner rebuilds.
   VectorCache c = make_cache(4);
   const std::vector<float> a = vec(1);
-  c.insert(vid(10), a.data(), kTrx);
+  c.insert(vid(10), a.data(), kTrx, c.fill_generation(vid(10)));
 
   const size_t same =
       svector::quant::qdata_length(c.padded_dim()) * 4;  // as make_cache(4)
@@ -228,7 +263,7 @@ void test_set_max_bytes_reports_rather_than_resizes() {
 void test_zero_budget_refuses_everything() {
   VectorCache c(0, kDim, svector::quant::qvector_padded_dim(kDim));
   const std::vector<float> a = vec(1);
-  assert(c.insert(vid(10), a.data(), kTrx) == nullptr);
+  assert(c.insert(vid(10), a.data(), kTrx, c.fill_generation(vid(10))) == nullptr);
   assert(c.get(vid(10), g_trx) == nullptr);
   assert(c.entries() == 0);
 }
@@ -285,8 +320,8 @@ void test_all_operand_combinations_agree() {
   const double want = f32_dist(va, vb);
 
   // Both cached.
-  const svector::quant::QData *ca = c.insert(vid(10), va.data(), kTrx);
-  const svector::quant::QData *cb = c.insert(vid(11), vb.data(), kTrx);
+  const svector::quant::QData *ca = c.insert(vid(10), va.data(), kTrx, c.fill_generation(vid(10)));
+  const svector::quant::QData *cb = c.insert(vid(11), vb.data(), kTrx, c.fill_generation(vid(11)));
   assert(ca != nullptr && cb != nullptr);
   check_close(svector::quant::dist_squared_l2_q(ca, cb, padded), want,
               "both cached");
@@ -317,10 +352,10 @@ void test_two_refused_operands_do_not_share_a_buffer() {
   // a vector against itself, giving a distance of ~0.
   VectorCache c = make_cache(1);
   const std::vector<float> filler = vec(9), va = vec(1), vb = vec(2);
-  assert(c.insert(vid(10), filler.data(), kTrx) != nullptr);
+  assert(c.insert(vid(10), filler.data(), kTrx, c.fill_generation(vid(10))) != nullptr);
 
-  assert(c.insert(vid(11), va.data(), kTrx) == nullptr);
-  assert(c.insert(vid(12), vb.data(), kTrx) == nullptr);
+  assert(c.insert(vid(11), va.data(), kTrx, c.fill_generation(vid(11))) == nullptr);
+  assert(c.insert(vid(12), vb.data(), kTrx, c.fill_generation(vid(12))) == nullptr);
 
   std::vector<unsigned char> buf_a, buf_b;
   const uint32_t padded = c.padded_dim();
@@ -336,6 +371,8 @@ void test_two_refused_operands_do_not_share_a_buffer() {
 
 int main() {
   test_entry_keeps_its_trx_ref();
+  test_second_fill_returns_the_first_entry();
+  test_fill_overtaken_by_invalidate_is_refused();
   test_fills_then_refuses();
   test_entry_is_written_once();
   test_invalidate_retires_without_recycling();
