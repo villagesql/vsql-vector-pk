@@ -1,0 +1,93 @@
+INSTALL EXTENSION vsql_vector;
+SET @saved_cache_mode = @@GLOBAL.vsql_vector.cache_mode;
+SET GLOBAL vsql_vector.cache_mode = 1;
+CREATE TABLE docs (
+id  INT PRIMARY KEY,
+vec SVECTOR(4) NOT NULL,
+INDEX idx_vec (vec hnsw_l2) USING EXTENDED(hnsw)
+) ENGINE=InnoDB;
+INSERT INTO docs VALUES
+(1, SVECTOR::FROM_STRING('[1.0, 0.0, 0.0, 0.0]')),
+(2, SVECTOR::FROM_STRING('[2.0, 0.0, 0.0, 0.0]')),
+(3, SVECTOR::FROM_STRING('[3.0, 0.0, 0.0, 0.0]')),
+(4, SVECTOR::FROM_STRING('[4.0, 0.0, 0.0, 0.0]')),
+(5, SVECTOR::FROM_STRING('[5.0, 0.0, 0.0, 0.0]'));
+# Warm the cache.
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[0.0, 0.0, 0.0, 0.0]')) LIMIT 3;
+id
+1
+2
+3
+SELECT VARIABLE_VALUE INTO @hits0 FROM performance_schema.global_status
+WHERE VARIABLE_NAME = 'vsql_vector.cache_hits';
+# --- con1 takes a snapshot before the delete ---
+START TRANSACTION WITH CONSISTENT SNAPSHOT;
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[0.0, 0.0, 0.0, 0.0]')) LIMIT 3;
+id
+1
+2
+3
+DELETE FROM docs WHERE id IN (1, 2);
+# A new read sees the delete.
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[0.0, 0.0, 0.0, 0.0]')) LIMIT 3;
+id
+3
+4
+5
+# con1's snapshot predates the delete: the rows are still there.
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[0.0, 0.0, 0.0, 0.0]')) LIMIT 3;
+id
+1
+2
+3
+COMMIT;
+# --- con1 inserts id=6 nearest to the query, without committing ---
+START TRANSACTION;
+INSERT INTO docs VALUES (6, SVECTOR::FROM_STRING('[0.5, 0.0, 0.0, 0.0]'));
+# con1 sees its own insert; this read makes its vector resident.
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[0.0, 0.0, 0.0, 0.0]')) LIMIT 3;
+id
+6
+3
+4
+# The uncommitted insert is not visible to default, though resident.
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[0.0, 0.0, 0.0, 0.0]')) LIMIT 3;
+id
+3
+4
+5
+ROLLBACK;
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[0.0, 0.0, 0.0, 0.0]')) LIMIT 3;
+id
+3
+4
+5
+# --- con1 deletes id=3 and rolls back ---
+START TRANSACTION;
+DELETE FROM docs WHERE id = 3;
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[0.0, 0.0, 0.0, 0.0]')) LIMIT 3;
+id
+4
+5
+# The uncommitted delete is not visible to default.
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[0.0, 0.0, 0.0, 0.0]')) LIMIT 3;
+id
+3
+4
+5
+ROLLBACK;
+# After the rollback id=3 is back for everyone.
+SELECT id FROM docs ORDER BY L2_DISTANCE(vec, SVECTOR::FROM_STRING('[0.0, 0.0, 0.0, 0.0]')) LIMIT 3;
+id
+3
+4
+5
+# The reads above were served by the cache.
+SELECT VARIABLE_VALUE - @hits0 > 0 AS cache_hits
+FROM performance_schema.global_status
+WHERE VARIABLE_NAME = 'vsql_vector.cache_hits';
+cache_hits
+1
+DROP TABLE docs;
+SET GLOBAL vsql_vector.cache_mode = @saved_cache_mode;
+UNINSTALL EXTENSION vsql_vector;
