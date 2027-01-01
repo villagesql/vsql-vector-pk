@@ -135,6 +135,7 @@
 #ifndef VILLAGESQL_VSQL_VECTOR_SRC_INDEX_HNSW_VECTOR_CACHE_H
 #define VILLAGESQL_VSQL_VECTOR_SRC_INDEX_HNSW_VECTOR_CACHE_H
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -148,6 +149,13 @@
 #include "stats.h"
 
 namespace svector::hnsw {
+
+// Cache lines of an entry prefetch_entry() loads; 0 loads the whole entry.
+// Set at build time, for measuring: -DVSQL_VECTOR_PREFETCH_LINES=<n>.
+#ifndef VSQL_VECTOR_PREFETCH_LINES
+#define VSQL_VECTOR_PREFETCH_LINES 4
+#endif
+inline constexpr uintptr_t kPrefetchEntryLines = VSQL_VECTOR_PREFETCH_LINES;
 
 class VectorCache {
 public:
@@ -191,14 +199,18 @@ public:
                                                     m_index_mask)]);
   }
 
-  // Starts loading every cache line of entry q, which peek() or get()
-  // returned. The whole entry, not just its first line: the kernel reads it
-  // end to end straight away, before a hardware prefetcher would have seen
-  // enough of the stream to run ahead of it.
+  // Starts loading the first kPrefetchEntryLines cache lines of entry q,
+  // which peek() or get() returned, or the whole entry when that is 0. The
+  // kernel reads an entry end to end, so after the first lines the hardware
+  // prefetcher can stream the rest; each software prefetch beyond that costs
+  // an instruction and a fill buffer.
   void prefetch_entry(const quant::QData *q) const {
     constexpr uintptr_t kLine = 64;
     const auto begin = reinterpret_cast<uintptr_t>(q) & ~(kLine - 1);
-    const auto end = reinterpret_cast<uintptr_t>(q) + m_entry_bytes;
+    auto end = reinterpret_cast<uintptr_t>(q) + m_entry_bytes;
+    if (kPrefetchEntryLines > 0) {
+      end = std::min(end, begin + kPrefetchEntryLines * kLine);
+    }
     for (uintptr_t p = begin; p < end; p += kLine) {
       __builtin_prefetch(reinterpret_cast<const void *>(p));
     }
