@@ -165,6 +165,15 @@ inline constexpr uintptr_t kPrefetchEntryLines = VSQL_VECTOR_PREFETCH_LINES;
 #endif
 inline constexpr bool kPrefetchEntryRestL2 = VSQL_VECTOR_PREFETCH_REST_L2;
 
+// How many candidates ahead of the one being compared the search prefetches
+// the cached vector of (LayerOperations::PREFETCH_AHEAD). Set at build time,
+// for measuring: -DVSQL_VECTOR_PREFETCH_AHEAD=<n>.
+#ifndef VSQL_VECTOR_PREFETCH_AHEAD
+#define VSQL_VECTOR_PREFETCH_AHEAD 1
+#endif
+inline constexpr size_t kPrefetchAhead = VSQL_VECTOR_PREFETCH_AHEAD;
+static_assert(kPrefetchAhead >= 1);
+
 class VectorCache {
 public:
   // `padded_dim` is the quantized vector length every entry is built to (see

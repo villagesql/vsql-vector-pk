@@ -29,6 +29,7 @@
 #include "vector_cache.h"
 #include "hnsw.h"
 #include "storage.h"
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <span>
@@ -620,7 +621,7 @@ private:
     const quant::QData *q = nullptr;
     TrxRef trx_ref{};
   };
-  std::array<Peeked, 4> m_peeked{};
+  std::array<Peeked, std::max<size_t>(4, kPrefetchAhead + 1)> m_peeked{};
   size_t m_peeked_next = 0;
 
   // One link in a node's overflow chain: the overflow entry to drop (nid),

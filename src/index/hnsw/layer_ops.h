@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "stats.h"
+#include "vector_cache.h"
 
 namespace svector::hnsw {
 
@@ -401,7 +402,7 @@ private:
   // evaluate_distances_with() prefetches the vector of. One is enough when a
   // vector's load takes about as long as one distance; raise it if the loads
   // still arrive late.
-  static constexpr size_t PREFETCH_AHEAD = 1;
+  static constexpr size_t PREFETCH_AHEAD = kPrefetchAhead;
 
   // Seeds m_visited, m_candidates and m_results from the entry points
   // (Algorithm 2, lines 1-3). Returns true if a graph operation fails.
