@@ -223,6 +223,7 @@ public:
   };
 
   using Node = hnsw::Node;
+  using ListHint = NeighbourCache::Hint;
 
   using DistanceType = double;
   enum class LockMode { Shared, Exclusive };
@@ -352,8 +353,21 @@ public:
 
   // level is node's own level. Callers always already know it (it's how
   // they located node in the first place), so it's taken directly instead
-  // of rediscovering it with a locate() call.
+  // of rediscovering it with a locate() call. Always reads the record; with a
+  // neighbour cache attached, the list it read is then made resident.
   bool neighbours(const Node &node, LevelId level, std::vector<Node> &out);
+
+  // A search's first try at node's list: calls f(neighbour, hint) for each
+  // neighbour the neighbour cache holds and returns true. Returns false when
+  // no cache is attached or it cannot serve the list whole; the caller then
+  // discards whatever f was given and calls neighbours().
+  template <typename F>
+  bool cached_neighbours(const Node &node, LevelId level,
+                         const ListHint &hint, F &&f) {
+    if (m_neighbour_cache == nullptr) return false;
+    return m_neighbour_cache->visit(level.value, node.nid,
+                                    m_neighbour_cache->epoch(), hint, f);
+  }
 
   // The counterpart to neighbours(): every node still recorded as an incoming
   // link to node, which is what neighbours() drops -- the incoming-flagged

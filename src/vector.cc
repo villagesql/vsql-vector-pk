@@ -1072,6 +1072,7 @@ static auto HNSW_STATUS_VARS = sv::make_capability({
     sv::make_int("nbr_cache_hits", &svector::hnsw::ncache_hits),
     sv::make_int("nbr_cache_misses", &svector::hnsw::ncache_misses),
     sv::make_int("nbr_cache_refused", &svector::hnsw::ncache_refused),
+    sv::make_int("nbr_cache_direct_hits", &svector::hnsw::ncache_direct_hits),
     sv::make_int("nbr_cache_bytes", &svector::hnsw::ncache_bytes)});
 
 VEF_GENERATE_ENTRY_POINTS(

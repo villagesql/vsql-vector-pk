@@ -78,7 +78,7 @@ bool LayerOperations<Graph, Policy>::search(
     if (results_size() >= ef && results_top() < c) {
       break;
     }
-    if (expand(c.node, ef)) {
+    if (expand(c, ef)) {
       return true;
     }
   }
@@ -487,16 +487,43 @@ bool LayerOperations<Graph, Policy>::seed_impl(
 }
 
 template <typename Graph, template <typename> class Policy>
-bool LayerOperations<Graph, Policy>::expand(const Node &node, uint32_t ef) {
-  if (m_graph.neighbours(node, m_level, m_neighbour_buf)) {
-    return true;
+bool LayerOperations<Graph, Policy>::expand(const Candidate &c, uint32_t ef) {
+  m_expand_buf.clear();
+
+  // A Graph with a neighbour cache hands over the list where it lies, each
+  // neighbour with the hint to its own list. Nothing is marked visited until
+  // the list is known whole: a list the cache could not serve whole is read
+  // again below.
+  bool served = false;
+  if constexpr (!std::is_same_v<ListHint, detail::NoListHint>) {
+    served = m_graph.cached_neighbours(
+        c.node, m_level, c.hint, [this](const Node &n, const ListHint &h) {
+          m_expand_buf.emplace_back(n, h);
+        });
+    if (served) {
+      // Algorithm 2, lines 10-11: v = v U e, for each unvisited neighbour.
+      size_t kept = 0;
+      for (size_t i = 0; i < m_expand_buf.size(); ++i) {
+        if (m_visited.mark(m_expand_buf[i].node)) {
+          m_expand_buf[kept++] = m_expand_buf[i];
+        }
+      }
+      m_expand_buf.erase(m_expand_buf.begin() + kept, m_expand_buf.end());
+    } else {
+      m_expand_buf.clear();
+    }
   }
 
-  // Algorithm 2, lines 10-11: v = v U e, for each unvisited neighbour.
-  m_expand_buf.clear();
-  for (const Node &neighbour : m_neighbour_buf) {
-    if (m_visited.mark(neighbour)) {
-      m_expand_buf.emplace_back(neighbour);
+  if (!served) {
+    if (m_graph.neighbours(c.node, m_level, m_neighbour_buf)) {
+      return true;
+    }
+
+    // Algorithm 2, lines 10-11: v = v U e, for each unvisited neighbour.
+    for (const Node &neighbour : m_neighbour_buf) {
+      if (m_visited.mark(neighbour)) {
+        m_expand_buf.emplace_back(neighbour);
+      }
     }
   }
 

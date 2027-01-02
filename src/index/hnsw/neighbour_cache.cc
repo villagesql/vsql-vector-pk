@@ -23,6 +23,8 @@
 
 #include "neighbour_cache.h"
 
+#include <algorithm>
+
 #include "stats.h"
 
 namespace svector::hnsw {
@@ -42,8 +44,11 @@ NeighbourCache::NeighbourCache(size_t max_bytes, uint32_t max_neighbours,
                                const std::atomic<uint64_t> &epoch)
     : m_epoch(epoch), m_max_bytes(max_bytes), m_max_neighbours(max_neighbours),
       m_slot_words(kHeaderWords + 2 * size_t{max_neighbours}) {
-  m_capacity =
-      static_cast<uint32_t>(m_max_bytes / (m_slot_words * sizeof(uint64_t)));
+  // A slot hint is stored plus one in 32 bits, so the largest slot index
+  // must stay below UINT32_MAX.
+  m_capacity = static_cast<uint32_t>(
+      std::min<size_t>(m_max_bytes / (m_slot_words * sizeof(uint64_t)),
+                       size_t{kNoSlot} - 1));
   if (m_capacity == 0) return;  // budget below one slot: every fill refused
 
   m_words.resize(size_t{m_capacity} * m_slot_words);
@@ -60,13 +65,25 @@ NeighbourCache::~NeighbourCache() {
   stat_add(ncache_bytes, -static_cast<long long>(bytes()));
 }
 
-bool NeighbourCache::get(uint8_t level, NID nid, uint64_t epoch,
-                         std::vector<Node> &out) {
-  if (m_capacity == 0) {
-    stat_add(ncache_misses, 1);
-    return false;
+bool NeighbourCache::open(uint32_t slot, uint64_t key, uint64_t epoch,
+                          uint64_t &seq, uint64_t &count) {
+  uint64_t *w = slot_words(slot);
+  seq = word(w + kSeqWord).load(std::memory_order_acquire);
+  if ((seq & 1) != 0) return false;
+  count = word(w + kCountWord).load(std::memory_order_relaxed);
+  return word(w + kKeyWord).load(std::memory_order_relaxed) == key &&
+         word(w + kEpochWord).load(std::memory_order_relaxed) == epoch &&
+         count <= m_max_neighbours;
+}
+
+bool NeighbourCache::find(uint64_t key, uint64_t epoch, const Hint &hint,
+                          uint32_t &slot, uint64_t &seq, uint64_t &count) {
+  if (m_capacity == 0) return false;
+  if (hint.slot < m_capacity && open(hint.slot, key, epoch, seq, count)) {
+    stat_add(ncache_direct_hits, 1);
+    slot = hint.slot;
+    return true;
   }
-  const uint64_t key = make_key(level, nid);
   for (uint64_t i = mix(key) & m_index_mask, n = 0; n <= m_index_mask;
        i = (i + 1) & m_index_mask, ++n) {
     Bucket &b = m_index[static_cast<size_t>(i)];
@@ -75,27 +92,41 @@ bool NeighbourCache::get(uint8_t level, NID nid, uint64_t epoch,
     if (k == 0 || b.epoch.load(std::memory_order_relaxed) != epoch) break;
     if (k != key) continue;
 
-    uint64_t *w = slot_words(b.slot.load(std::memory_order_relaxed));
-    const uint64_t seq = word(w + kSeqWord).load(std::memory_order_acquire);
-    if ((seq & 1) != 0) break;
-    const uint64_t count = word(w + kCountWord).load(std::memory_order_relaxed);
-    if (word(w + kKeyWord).load(std::memory_order_relaxed) != key ||
-        word(w + kEpochWord).load(std::memory_order_relaxed) != epoch ||
-        count > m_max_neighbours)
-      break;
-    out.resize(static_cast<size_t>(count));
-    uint64_t *d = w + kHeaderWords;
-    for (size_t j = 0; j < count; ++j) {
-      out[j].nid.value = word(d + 2 * j).load(std::memory_order_relaxed);
-      out[j].vid.value = word(d + 2 * j + 1).load(std::memory_order_relaxed);
-    }
-    std::atomic_thread_fence(std::memory_order_acquire);
-    if (word(w + kSeqWord).load(std::memory_order_relaxed) != seq) break;
-    stat_add(ncache_hits, 1);
+    const uint32_t s = b.slot.load(std::memory_order_relaxed);
+    if (!open(s, key, epoch, seq, count)) return false;
+    if (hint.parent < m_capacity) record_hint(hint.parent, hint.pos, s);
+    slot = s;
     return true;
   }
-  stat_add(ncache_misses, 1);
   return false;
+}
+
+void NeighbourCache::record_hint(uint32_t parent, uint32_t pos,
+                                 uint32_t slot) {
+  if (pos >= m_max_neighbours) return;
+  uint64_t *d = slot_words(parent) + kHeaderWords + 2 * size_t{pos};
+  const uint64_t v = uint64_t{slot} + 1;
+  // One attempt per word: a failed exchange means the entry was just
+  // rewritten, and whoever rewrote it set its hint.
+  const auto store_high = [](uint64_t *p, uint64_t high) {
+    auto r = word(p);
+    uint64_t old = r.load(std::memory_order_relaxed);
+    r.compare_exchange_strong(old, (old & kIdMask) | (high << 48),
+                              std::memory_order_relaxed);
+  };
+  store_high(d, v >> 16);
+  store_high(d + 1, v & 0xffff);
+}
+
+uint32_t NeighbourCache::resident_slot(uint64_t key, uint64_t epoch) {
+  for (uint64_t i = mix(key) & m_index_mask, n = 0; n <= m_index_mask;
+       i = (i + 1) & m_index_mask, ++n) {
+    const Bucket &b = m_index[static_cast<size_t>(i)];
+    const uint64_t k = b.key.load(std::memory_order_relaxed);
+    if (k == 0 || b.epoch.load(std::memory_order_relaxed) != epoch) break;
+    if (k == key) return b.slot.load(std::memory_order_relaxed);
+  }
+  return kNoSlot;
 }
 
 void NeighbourCache::insert(uint8_t level, NID nid, uint64_t epoch,
@@ -133,6 +164,13 @@ void NeighbourCache::insert(uint8_t level, NID nid, uint64_t epoch,
     }
     const uint32_t slot = m_used++;
     uint64_t *w = slot_words(slot);
+    // The hints are looked up before the slot is opened, so the index is not
+    // probed while the slot is odd.
+    m_hint_buf.resize(nodes.size());
+    for (size_t j = 0; j < nodes.size(); ++j) {
+      const uint32_t s = resident_slot(make_key(level, nodes[j].nid), epoch);
+      m_hint_buf[j] = s == kNoSlot ? 0 : uint64_t{s} + 1;
+    }
     // Seqlock write: odd, fence, data, then even (release). A reader that
     // saw the old even value and copies across this notices the change.
     const uint64_t seq = word(w + kSeqWord).load(std::memory_order_relaxed);
@@ -143,8 +181,11 @@ void NeighbourCache::insert(uint8_t level, NID nid, uint64_t epoch,
     word(w + kCountWord).store(nodes.size(), std::memory_order_relaxed);
     uint64_t *d = w + kHeaderWords;
     for (size_t j = 0; j < nodes.size(); ++j) {
-      word(d + 2 * j).store(nodes[j].nid.value, std::memory_order_relaxed);
-      word(d + 2 * j + 1).store(nodes[j].vid.value, std::memory_order_relaxed);
+      const uint64_t h = m_hint_buf[j];
+      word(d + 2 * j).store(nodes[j].nid.value | ((h >> 16) << 48),
+                            std::memory_order_relaxed);
+      word(d + 2 * j + 1).store(nodes[j].vid.value | ((h & 0xffff) << 48),
+                                std::memory_order_relaxed);
     }
     word(w + kSeqWord).store(seq + 2, std::memory_order_release);
 

@@ -73,6 +73,9 @@ inline long long vcache_limit_slots = 0;
 inline long long ncache_hits = 0;
 inline long long ncache_misses = 0;
 inline long long ncache_refused = 0;
+// Hits that found their slot through the hint carried from the parent list,
+// without probing the index.
+inline long long ncache_direct_hits = 0;
 inline long long ncache_bytes = 0;
 
 inline void stat_add(long long &counter, long long n) {

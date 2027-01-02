@@ -22,16 +22,20 @@ SELECT VARIABLE_VALUE INTO @hit1 FROM performance_schema.global_status
 WHERE VARIABLE_NAME = 'vsql_vector.nbr_cache_hits';
 SELECT VARIABLE_VALUE INTO @miss1 FROM performance_schema.global_status
 WHERE VARIABLE_NAME = 'vsql_vector.nbr_cache_misses';
+SELECT VARIABLE_VALUE INTO @direct1 FROM performance_schema.global_status
+WHERE VARIABLE_NAME = 'vsql_vector.nbr_cache_direct_hits';
 SELECT VARIABLE_VALUE INTO @hit2 FROM performance_schema.global_status
 WHERE VARIABLE_NAME = 'vsql_vector.nbr_cache_hits';
 SELECT VARIABLE_VALUE INTO @miss2 FROM performance_schema.global_status
 WHERE VARIABLE_NAME = 'vsql_vector.nbr_cache_misses';
+SELECT VARIABLE_VALUE INTO @direct2 FROM performance_schema.global_status
+WHERE VARIABLE_NAME = 'vsql_vector.nbr_cache_direct_hits';
 # The first run with the cache on filled it, and the second found every
-# list it needed there.
+# list it needed there, some through the slot hints in the lists.
 SELECT @miss1 - @miss0 > 0 AS cold_filled, @hit2 - @hit1 > 0 AS warm_hits,
-@miss2 - @miss1 AS warm_misses;
-cold_filled	warm_hits	warm_misses
-1	1	0
+@miss2 - @miss1 AS warm_misses, @direct2 - @direct1 > 0 AS warm_direct;
+cold_filled	warm_hits	warm_misses	warm_direct
+1	1	0	1
 SELECT VARIABLE_VALUE > 0 AS cache_allocated FROM performance_schema.global_status
 WHERE VARIABLE_NAME = 'vsql_vector.nbr_cache_bytes';
 cache_allocated

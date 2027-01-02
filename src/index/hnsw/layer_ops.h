@@ -151,6 +151,17 @@ private:
   size_t m_count = 0;
 };
 
+// Graph::ListHint when the Graph defines one (where a node's neighbour list
+// may be found), else nothing: a Candidate carries it to expand().
+struct NoListHint {};
+template <typename Graph, typename = void> struct ListHintFor {
+  using type = NoListHint;
+};
+template <typename Graph>
+struct ListHintFor<Graph, std::void_t<typename Graph::ListHint>> {
+  using type = typename Graph::ListHint;
+};
+
 // Picks Graph::VisitedSet when the Graph defines one, else HashVisitedSet.
 // A Graph whose nodes are stable objects (ResidentGraph) can then stamp a
 // generation counter on the node instead of hashing.
@@ -313,12 +324,15 @@ private:
   enum class State { Init, Consume };
 
   using Distance = typename Graph::DistanceType;
+  using ListHint = typename detail::ListHintFor<Graph>::type;
 
   struct Candidate {
     Node node;
     Distance distance{};
+    [[no_unique_address]] ListHint hint{};
 
     Candidate(Node n) : node(std::move(n)) {}
+    Candidate(Node n, const ListHint &h) : node(std::move(n)), hint(h) {}
 
     bool operator<(const Candidate &rhs) const {
       return distance < rhs.distance;
@@ -410,7 +424,7 @@ private:
 
   // Expands node's neighbourhood into m_candidates and m_results
   // (Algorithm 2, lines 9-17). Returns true if a graph operation fails.
-  bool expand(const Node &node, uint32_t ef);
+  bool expand(const Candidate &c, uint32_t ef);
 
   // Extends m_expand_buf, holding W, with each of its candidates'
   // neighbours (Algorithm 4, lines 3-7), evaluating distances only for the

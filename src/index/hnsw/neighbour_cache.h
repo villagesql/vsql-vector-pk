@@ -27,7 +27,7 @@
 // A search reads a node's neighbour list from its NeighbourEntry record once
 // per expanded node, through a page lookup, latch and mini-transaction. This
 // cache holds each list a search has read, keyed by (level, NID), so the next
-// search that expands the node copies it from memory instead.
+// search that expands the node reads it from memory instead, where it lies.
 //
 // FROZEN. Every graph write (insert, delete mark, purge) bumps the store's
 // graph epoch when it finishes, and an entry is only served while the epoch
@@ -52,10 +52,22 @@
 // the cursor again and reuses the slots, which a search holding an older
 // epoch may still be reading. So each slot is read under a sequence number: a
 // filler makes it odd while it writes and even when it is done, and a reader
-// that sees it odd, or sees it change across its copy, takes the page path.
-// The reader writes nothing and takes no lock. Every word of a slot is read
-// and written through std::atomic_ref, so a torn read is detected rather than
-// undefined.
+// that sees it odd, or sees it change while it walks the list, discards what
+// it read and takes the page path. The reader takes no lock. Every word of a
+// slot is read and written through std::atomic_ref, so a torn read is detected
+// rather than undefined.
+//
+// SLOT HINTS. Each neighbour in a list carries the slot its own list was last
+// found at, so a search that expands that neighbour next goes straight to the
+// slot instead of probing the index. A hint is only ever a guess: a slot is
+// trusted when its key and epoch match, exactly as after a probe. A fill hints
+// the neighbours whose lists are already resident. A lookup that had to probe
+// stores the slot it found into the entry that led to it, with a single
+// compare-and-swap on the entry's spare high bits, so lists filled before
+// their neighbours gain hints as searches run. That store is the one write a
+// reader makes. It never changes the NID or VID bits of the word, so a reader
+// of the entry sees the same neighbour either way, and does not need the
+// sequence number to cover it.
 //
 // An index bucket is only a hint at a slot: it is rewritten in place when a
 // new epoch reuses it, so a reader may see one bucket field from before the
@@ -81,6 +93,7 @@
 #include <vector>
 
 #include "hnsw.h"
+#include "stats.h"
 
 namespace svector::hnsw {
 
@@ -99,10 +112,25 @@ public:
   // reading the record whose list will be passed to insert().
   uint64_t epoch() const { return m_epoch.load(std::memory_order_acquire); }
 
-  // Copy the list for (level, nid) filled in `epoch` into out. `level` is a
-  // LevelStore::LevelId's value. Returns false on a miss, with out holding
-  // whatever a torn copy left there: the caller reads the record instead.
-  bool get(uint8_t level, NID nid, uint64_t epoch, std::vector<Node> &out);
+  static constexpr uint32_t kNoSlot = UINT32_MAX;
+
+  // Where a node's list may be: the slot it was last found at, and the list
+  // entry that said so (that list's slot and the neighbour's position in it),
+  // which a lookup that has to probe updates.
+  struct Hint {
+    uint32_t slot = kNoSlot;
+    uint32_t parent = kNoSlot;
+    uint32_t pos = 0;
+  };
+
+  // Call f(const Node &neighbour, const Hint &hint) for each neighbour in the
+  // list for (level, nid) filled in `epoch`, reading the slot where it lies.
+  // `level` is a LevelStore::LevelId's value. Returns true when every call saw
+  // the list as filled. Returns false on a miss, or when the slot changed
+  // while f ran: the caller then discards whatever f was given and reads the
+  // record instead.
+  template <typename F>
+  bool visit(uint8_t level, NID nid, uint64_t epoch, const Hint &hint, F &&f);
 
   // Make `nodes` resident for (level, nid), as read after epoch() returned
   // `epoch`. Refused when a write has finished since, or when the cache is
@@ -143,11 +171,22 @@ private:
   //   [2] epoch the entry was filled in
   //   [3] number of neighbours
   //   [4 ...] nid, vid for each neighbour
+  // A NID or VID takes the low 48 bits of its word. The high 16 bits of the
+  // pair hold the neighbour's slot hint plus one (0 for none): the nid word
+  // its upper half, the vid word its lower half.
   static constexpr size_t kSeqWord = 0;
   static constexpr size_t kKeyWord = 1;
   static constexpr size_t kEpochWord = 2;
   static constexpr size_t kCountWord = 3;
   static constexpr size_t kHeaderWords = 4;
+  static constexpr uint64_t kIdMask = (uint64_t{1} << 48) - 1;
+  static_assert(NID::STORAGE_SIZE == 6 && VID::STORAGE_SIZE == 6,
+                "a NID or VID must leave the high 16 bits of a word free");
+
+  static uint32_t decode_hint(uint64_t nid_word, uint64_t vid_word) {
+    const uint64_t v = ((nid_word >> 48) << 16) | (vid_word >> 48);
+    return v == 0 ? kNoSlot : static_cast<uint32_t>(v - 1);
+  }
 
   uint64_t *slot_words(uint32_t slot) {
     return m_words.data() + size_t{slot} * m_slot_words;
@@ -156,6 +195,22 @@ private:
   static std::atomic_ref<uint64_t> word(uint64_t *w) {
     return std::atomic_ref<uint64_t>(*w);
   }
+
+  // Finds the current entry for key, at the hinted slot or by probing, and
+  // reads its header. On success the caller reads `count` neighbours from
+  // `slot` and then checks the sequence word against `seq`.
+  bool find(uint64_t key, uint64_t epoch, const Hint &hint, uint32_t &slot,
+            uint64_t &seq, uint64_t &count);
+
+  // Reads the header of `slot` and checks it holds key in epoch.
+  bool open(uint32_t slot, uint64_t key, uint64_t epoch, uint64_t &seq,
+            uint64_t &count);
+
+  // Stores `slot` as the hint of entry `pos` of list `parent`.
+  void record_hint(uint32_t parent, uint32_t pos, uint32_t slot);
+
+  // Under m_fill_mutex: the slot of key's current entry, or kNoSlot.
+  uint32_t resident_slot(uint64_t key, uint64_t epoch);
 
   // Publication order for a bucket: slot and epoch, then key (release).
   struct Bucket {
@@ -180,7 +235,36 @@ private:
   // how many of them there are.
   uint64_t m_fill_epoch = 0;
   uint32_t m_used = 0;
+  // Under m_fill_mutex: the encoded hints of the list being filled.
+  std::vector<uint64_t> m_hint_buf;
 };
+
+template <typename F>
+bool NeighbourCache::visit(uint8_t level, NID nid, uint64_t epoch,
+                           const Hint &hint, F &&f) {
+  uint32_t slot = 0;
+  uint64_t seq = 0;
+  uint64_t count = 0;
+  if (!find(make_key(level, nid), epoch, hint, slot, seq, count)) {
+    stat_add(ncache_misses, 1);
+    return false;
+  }
+  uint64_t *w = slot_words(slot);
+  uint64_t *d = w + kHeaderWords;
+  for (uint32_t j = 0; j < count; ++j) {
+    const uint64_t a = word(d + 2 * j).load(std::memory_order_relaxed);
+    const uint64_t b = word(d + 2 * j + 1).load(std::memory_order_relaxed);
+    f(Node{NID{a & kIdMask}, VID{b & kIdMask}},
+      Hint{decode_hint(a, b), slot, j});
+  }
+  std::atomic_thread_fence(std::memory_order_acquire);
+  if (word(w + kSeqWord).load(std::memory_order_relaxed) != seq) {
+    stat_add(ncache_misses, 1);
+    return false;
+  }
+  stat_add(ncache_hits, 1);
+  return true;
+}
 
 } // namespace svector::hnsw
 
