@@ -132,6 +132,21 @@ public:
   template <typename F>
   bool visit(uint8_t level, NID nid, uint64_t epoch, const Hint &hint, F &&f);
 
+  // Starts loading every cache line of the slot a hint names: the header and
+  // a full-length list, since the count is not known until the header
+  // arrives. A stale hint costs only the loads.
+  void prefetch(const Hint &hint) const {
+    if (hint.slot >= m_capacity) return;
+    constexpr uintptr_t kLine = 64;
+    const auto *w = m_words.data() + size_t{hint.slot} * m_slot_words;
+    const auto begin = reinterpret_cast<uintptr_t>(w) & ~(kLine - 1);
+    const auto end =
+        reinterpret_cast<uintptr_t>(w) + m_slot_words * sizeof(uint64_t);
+    for (uintptr_t p = begin; p < end; p += kLine) {
+      __builtin_prefetch(reinterpret_cast<const void *>(p));
+    }
+  }
+
   // Make `nodes` resident for (level, nid), as read after epoch() returned
   // `epoch`. Refused when a write has finished since, or when the cache is
   // full. A refusal is not an error.

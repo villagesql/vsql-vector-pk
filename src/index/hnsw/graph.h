@@ -357,6 +357,12 @@ public:
   // neighbour cache attached, the list it read is then made resident.
   bool neighbours(const Node &node, LevelId level, std::vector<Node> &out);
 
+  // Starts loading the neighbour cache slot a hint names, for a candidate
+  // that may be expanded soon.
+  void prefetch_neighbours(const ListHint &hint) const {
+    if (m_neighbour_cache != nullptr) m_neighbour_cache->prefetch(hint);
+  }
+
   // A search's first try at node's list: calls f(neighbour, hint) for each
   // neighbour the neighbour cache holds and returns true. Returns false when
   // no cache is attached or it cannot serve the list whole; the caller then

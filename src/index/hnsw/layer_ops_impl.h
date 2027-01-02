@@ -537,6 +537,11 @@ bool LayerOperations<Graph, Policy>::expand(const Candidate &c, uint32_t ef) {
     // Algorithm 2, line 13: distance(e, q) < distance(f, q) or |W| < ef.
     if (results_size() < ef || candidate < results_top()) {
       m_candidates.push(candidate);
+      // A queued candidate is likely to be expanded, so its list starts
+      // loading now rather than when it reaches the top of the queue.
+      if constexpr (requires { m_graph.prefetch_neighbours(candidate.hint); }) {
+        m_graph.prefetch_neighbours(candidate.hint);
+      }
 
       // Invisible candidates are still traversed so the search can reach
       // visible nodes beyond them, but must not enter the result set or
