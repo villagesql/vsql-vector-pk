@@ -25,6 +25,7 @@
 #define VILLAGESQL_VSQL_VECTOR_SRC_INDEX_HNSW_STORAGE_H
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <optional>
 #include <mutex>
@@ -35,6 +36,7 @@
 
 #include "../../storage/storage.h"
 #include "hnsw.h"
+#include "neighbour_cache.h"
 #include "vector_cache.h"
 #include "pk_layout.h"
 #include <villagesql/preview/index_builder.h>
@@ -97,9 +99,14 @@ inline constexpr long long DEFAULT_MAX_CACHE_SIZE = 512LL * 1024 * 1024;
 inline constexpr long long MIN_MAX_CACHE_SIZE = 0;
 inline constexpr long long MAX_MAX_CACHE_SIZE = 1LL << 44;  // 16 TB
 
+// Default and bounds for vsql_vector.neighbour_cache_size (bytes, per index).
+// 0 turns the neighbour list cache off.
+inline constexpr long long DEFAULT_NEIGHBOUR_CACHE_SIZE = 0;
+
 // Read the global cache settings. Defined in vector.cc.
 long long read_cache_mode();
 long long read_max_cache_size();
+long long read_neighbour_cache_size();
 
 // Options parsed from WITH (...) at CREATE INDEX time.
 struct Options {
@@ -562,6 +569,16 @@ private:
   // Guards construction and replacement of m_vector_cache only.
   std::mutex m_vector_cache_mutex;
 
+  // Bumped when each graph write finishes; see NeighbourCache.
+  std::atomic<uint64_t> m_graph_epoch{0};
+  // Neighbour list cache for searches, created on first use if
+  // vsql_vector.neighbour_cache_size asks for one, and replaced the same way
+  // as the vector cache.
+  std::unique_ptr<NeighbourCache> m_neighbour_cache;
+  std::vector<std::unique_ptr<NeighbourCache>> m_retired_neighbour_caches;
+  // Guards construction and replacement of m_neighbour_cache only.
+  std::mutex m_neighbour_cache_mutex;
+
 public:
   // The vector cache for this index, creating it on first call when the cache
   // mode asks for one, or nullptr when it does not. The mode is read HERE, per
@@ -576,6 +593,16 @@ public:
   void retire_vector_cache();
   // Drop vid's entry, when the VID is freed or reused by a write.
   void invalidate_vector_cache(VID vid);
+
+  // The neighbour list cache for searches on this index, creating it on first
+  // call, or nullptr when vsql_vector.neighbour_cache_size is 0. Searches only:
+  // a write must read the lists it changes from their records.
+  NeighbourCache *neighbour_cache();
+  // Make every cached neighbour list stale. Called when a graph write
+  // finishes, after its last mini-transaction has committed.
+  void note_graph_write() {
+    m_graph_epoch.fetch_add(1, std::memory_order_release);
+  }
 
   // Resolve the primary key for the level-0 node named by nid into out_parts
   // (one entry per key part), copied out. For an inlined key the single part

@@ -1,0 +1,72 @@
+INSTALL EXTENSION vsql_vector;
+SET @saved_nbr_cache_size = @@GLOBAL.vsql_vector.neighbour_cache_size;
+CREATE TABLE t (
+id INT PRIMARY KEY,
+v  SVECTOR(4) NOT NULL,
+INDEX idx_v (v hnsw_l2) USING EXTENDED(hnsw) WITH (M = 8, ef_construction = 32)
+) ENGINE=InnoDB;
+CREATE TABLE r (
+q    INT,
+pass VARCHAR(16),
+ids  JSON,
+PRIMARY KEY (q, pass)
+) ENGINE=InnoDB;
+SET SESSION vsql_vector.ef_search = 40;
+SET GLOBAL vsql_vector.neighbour_cache_size = 0;
+SET GLOBAL vsql_vector.neighbour_cache_size = 4194304;
+SELECT VARIABLE_VALUE INTO @hit0 FROM performance_schema.global_status
+WHERE VARIABLE_NAME = 'vsql_vector.nbr_cache_hits';
+SELECT VARIABLE_VALUE INTO @miss0 FROM performance_schema.global_status
+WHERE VARIABLE_NAME = 'vsql_vector.nbr_cache_misses';
+SELECT VARIABLE_VALUE INTO @hit1 FROM performance_schema.global_status
+WHERE VARIABLE_NAME = 'vsql_vector.nbr_cache_hits';
+SELECT VARIABLE_VALUE INTO @miss1 FROM performance_schema.global_status
+WHERE VARIABLE_NAME = 'vsql_vector.nbr_cache_misses';
+SELECT VARIABLE_VALUE INTO @hit2 FROM performance_schema.global_status
+WHERE VARIABLE_NAME = 'vsql_vector.nbr_cache_hits';
+SELECT VARIABLE_VALUE INTO @miss2 FROM performance_schema.global_status
+WHERE VARIABLE_NAME = 'vsql_vector.nbr_cache_misses';
+# The first run with the cache on filled it, and the second found every
+# list it needed there.
+SELECT @miss1 - @miss0 > 0 AS cold_filled, @hit2 - @hit1 > 0 AS warm_hits,
+@miss2 - @miss1 AS warm_misses;
+cold_filled	warm_hits	warm_misses
+1	1	0
+SELECT VARIABLE_VALUE > 0 AS cache_allocated FROM performance_schema.global_status
+WHERE VARIABLE_NAME = 'vsql_vector.nbr_cache_bytes';
+cache_allocated
+1
+# Both runs returned exactly the rows the cache-off run returned.
+SELECT COUNT(*) AS queries, SUM(c.ids = o.ids) AS cold_same, SUM(w.ids = o.ids) AS warm_same
+FROM r o JOIN r c ON c.q = o.q AND c.pass = 'cold'
+           JOIN r w ON w.q = o.q AND w.pass = 'warm'
+  WHERE o.pass = 'off';
+queries	cold_same	warm_same
+21	21	21
+SET GLOBAL vsql_vector.neighbour_cache_size = 0;
+# After the inserts, the cache served no list from before them: query 0
+# finds only inserted rows, and every query matches the cache-off run.
+SELECT JSON_LENGTH(ids) AS found,
+(SELECT COUNT(*) FROM JSON_TABLE(ids, '$[*]' COLUMNS (id INT PATH '$')) j
+WHERE j.id > 1000) AS inserted_rows
+FROM r WHERE q = 0 AND pass = 'after';
+found	inserted_rows
+10	10
+SELECT COUNT(*) AS queries, SUM(a.ids = o.ids) AS same
+FROM r a JOIN r o ON o.q = a.q AND o.pass = 'after_off'
+  WHERE a.pass = 'after';
+queries	same
+21	21
+# A delete mark also makes the cache stale; either way the deleted rows
+# are not returned.
+SET GLOBAL vsql_vector.neighbour_cache_size = 4194304;
+DELETE FROM t WHERE id > 1040;
+SELECT COUNT(*) AS deleted_rows_returned
+FROM r, JSON_TABLE(r.ids, '$[*]' COLUMNS (id INT PATH '$')) j
+WHERE r.pass = 'deleted' AND j.id > 1040;
+deleted_rows_returned
+0
+DROP TABLE r;
+DROP TABLE t;
+SET GLOBAL vsql_vector.neighbour_cache_size = @saved_nbr_cache_size;
+UNINSTALL EXTENSION vsql_vector;

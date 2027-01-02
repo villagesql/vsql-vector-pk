@@ -843,6 +843,24 @@ void IndexStore::invalidate_vector_cache(VID vid) {
   if (m_vector_cache != nullptr) m_vector_cache->invalidate(vid);
 }
 
+// Read per call, like the vector cache's settings. A cache replaced by a
+// budget change is kept until the store is destroyed, for the same reason as
+// retire_vector_cache(): a search in flight may still be reading it.
+NeighbourCache *IndexStore::neighbour_cache() {
+  std::lock_guard<std::mutex> guard(m_neighbour_cache_mutex);
+  const auto budget = static_cast<size_t>(read_neighbour_cache_size());
+  if (m_neighbour_cache != nullptr && m_neighbour_cache->set_max_bytes(budget))
+    m_retired_neighbour_caches.push_back(std::move(m_neighbour_cache));
+  if (budget == 0) return nullptr;
+  if (m_neighbour_cache == nullptr) {
+    LevelStore *level0 = get_level(LevelStore::LevelId{0});
+    if (level0 == nullptr) return nullptr;
+    m_neighbour_cache = std::make_unique<NeighbourCache>(
+        budget, level0->max_neighbours(), m_graph_epoch);
+  }
+  return m_neighbour_cache.get();
+}
+
 bool IndexStore::create(const PkLayout &pk_layout, Space::Ref space_ref,
                         Segment::TrxRef trx_ref, const Options &opts, char *err,
                         uint32_t err_len) {
@@ -1007,10 +1025,21 @@ bool load(StorageCtx *ctx, const Index &index, Index::StorageRef storage_ref,
                            err_len);
 }
 
+namespace {
+// Makes the neighbour list cache stale when a graph write returns, however it
+// returns. Declared before the write's IndexGraph, so it runs after every
+// mini-transaction the write started has committed.
+struct GraphWriteGuard {
+  IndexStore &store;
+  ~GraphWriteGuard() { store.note_graph_write(); }
+};
+}  // namespace
+
 bool insert(StorageCtx *ctx, const Index &index, Segment::TrxRef trx_ref,
             IndexScanKey::KeyPartData *key_columns,
             IndexScanKey::KeyPartData *pkey_columns,
             IndexScanKey::KeyPartRef *key_ref, char *err, uint32_t err_len) {
+  GraphWriteGuard write_guard{*ctx->user()};
   IndexGraph graph(*ctx->user(), index, trx_ref,
                    index.get_max_col_len(VECTOR_KEY_POS),
                    std::span<char>(err, err_len));
@@ -1050,6 +1079,7 @@ bool mark_delete(StorageCtx *ctx, const Index &index, Segment::TrxRef trx_ref,
                  IndexScanKey::KeyPartData * /*pkey_columns*/, bool delete_mark,
                  char *err, uint32_t err_len) {
   IndexStore *store = ctx->user();
+  GraphWriteGuard write_guard{*store};
   NID nid{static_cast<uint64_t>(*key_ref)};
 
   // key_ref always names the vector's top-level NeighbourEntry (see
@@ -1088,6 +1118,7 @@ bool purge(StorageCtx *ctx, const Index &index, Segment::TrxRef trx_ref,
            IndexScanKey::KeyPartData * /*pkey_columns*/, char *err,
            uint32_t err_len) {
   IndexStore *store = ctx->user();
+  GraphWriteGuard write_guard{*store};
   NID nid{static_cast<uint64_t>(*key_ref)};
 
   // key_ref is always the NID insert() returned -- the vector's own
@@ -1139,6 +1170,7 @@ bool begin(StorageCtx *ctx, const Index &index, MtrCtx::Ref /*mctx*/,
   graph.set_vector_cache(ctx->user()->vector_cache(
       (index.get_max_col_len(VECTOR_KEY_POS) - IndexStore::KEY_REF_SIZE) /
       static_cast<uint32_t>(sizeof(float))));
+  graph.set_neighbour_cache(ctx->user()->neighbour_cache());
 
   IndexGraph::NodeData query{scan_desc[0][VECTOR_KEY_POS]};
   // The query vector never passes through the cache -- it is not in the index

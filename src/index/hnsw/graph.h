@@ -571,6 +571,12 @@ public:
     if (cache != nullptr) m_dist.set_quantized(cache->padded_dim());
   }
 
+  // Attach the store's neighbour list cache, or nullptr to read every list
+  // from its record. Searches only: insert and purge read lists they are about
+  // to rewrite, and must see the writes before theirs (see NeighbourCache).
+  // Not owned, like the vector cache.
+  void set_neighbour_cache(NeighbourCache *cache) { m_neighbour_cache = cache; }
+
   // Quantize a vector that is not in the index -- the query, or the one being
   // inserted -- so it matches the cached operands it will be compared against.
   // A no-op without a cache. Call once before a search, not per distance.
@@ -598,6 +604,7 @@ public:
 
 private:
   VectorCache *m_vector_cache = nullptr;
+  NeighbourCache *m_neighbour_cache = nullptr;
 
   // Takes vid's entry and its writer from the ones prefetch_vector() kept,
   // or returns nullptr if it kept none for vid.

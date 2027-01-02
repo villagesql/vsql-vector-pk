@@ -237,6 +237,13 @@ bool IndexGraph::distance(const NodeData &a, const Node &b, DistanceType &out,
 
 bool IndexGraph::neighbours(const Node &node, LevelId level,
                             std::vector<Node> &out) {
+  // The epoch is read before the record, so a write that finishes in between
+  // makes the fill below a refusal.
+  uint64_t epoch = 0;
+  if (m_neighbour_cache != nullptr) {
+    epoch = m_neighbour_cache->epoch();
+    if (m_neighbour_cache->get(level.value, node.nid, epoch, out)) return false;
+  }
   out.clear();
 
   LevelStore *store = m_store.get_level(level);
@@ -258,6 +265,8 @@ bool IndexGraph::neighbours(const Node &node, LevelId level,
 
   out.resize(num_valid);
   mtr_ctx.commit();
+  if (m_neighbour_cache != nullptr)
+    m_neighbour_cache->insert(level.value, node.nid, epoch, out);
   return false;
 }
 
