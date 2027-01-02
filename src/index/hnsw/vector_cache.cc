@@ -127,6 +127,16 @@ const quant::QData *VectorCache::get(VID vid, TrxRef &trx_ref) {
   return slot_data(b->slot);
 }
 
+void VectorCache::count_hit() const { stat_add(vcache_hits, 1); }
+
+const quant::QData *VectorCache::peek(VID vid, TrxRef &trx_ref) {
+  if (m_capacity == 0) return nullptr;
+  Bucket *b = probe(vid.value);
+  if (b->vid.load(std::memory_order_acquire) != vid.value) return nullptr;
+  trx_ref = b->trx_ref;
+  return slot_data(b->slot);
+}
+
 
 uint64_t VectorCache::fill_generation(VID vid) const {
   return m_generation[generation_stripe(vid.value)].load(
