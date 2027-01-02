@@ -988,6 +988,8 @@ static auto HNSW_EF_SEARCH = HNSW_SESSION_VARS.int_var("ef_search");
 namespace gsv = vsql::preview_sys_var;
 static long long g_cache_mode = svector::hnsw::DEFAULT_CACHE_MODE;
 static long long g_max_cache_size = svector::hnsw::DEFAULT_MAX_CACHE_SIZE;
+static long long g_neighbour_cache_size =
+    svector::hnsw::DEFAULT_NEIGHBOUR_CACHE_SIZE;
 static auto HNSW_CACHE_VARS = gsv::make_capability({
     gsv::make_int(
         "cache_mode",
@@ -1008,6 +1010,14 @@ static auto HNSW_CACHE_VARS = gsv::make_capability({
         "the whole index shares.",
         &g_max_cache_size, svector::hnsw::DEFAULT_MAX_CACHE_SIZE,
         svector::hnsw::MIN_MAX_CACHE_SIZE,
+        svector::hnsw::MAX_MAX_CACHE_SIZE),
+    gsv::make_int(
+        "neighbour_cache_size",
+        "Bytes for one index's cache of neighbour lists, used by searches "
+        "while nothing writes to the index; 0 turns it off. Allocated in "
+        "full when the first search creates it.",
+        &g_neighbour_cache_size, svector::hnsw::DEFAULT_NEIGHBOUR_CACHE_SIZE,
+        svector::hnsw::MIN_MAX_CACHE_SIZE,
         svector::hnsw::MAX_MAX_CACHE_SIZE)});
 
 namespace svector::hnsw {
@@ -1022,6 +1032,8 @@ long long read_ef_search() {
 long long read_cache_mode() { return g_cache_mode; }
 
 long long read_max_cache_size() { return g_max_cache_size; }
+
+long long read_neighbour_cache_size() { return g_neighbour_cache_size; }
 } // namespace svector::hnsw
 
 // Search-cost instrumentation, exposed via SHOW STATUS. Both are monotonic
@@ -1052,7 +1064,15 @@ static auto HNSW_STATUS_VARS = sv::make_capability({
     sv::make_int("cache_tombstones", &svector::hnsw::vcache_tombstones),
     sv::make_int("cache_bytes", &svector::hnsw::vcache_resident_bytes),
     sv::make_int("cache_limit_changes", &svector::hnsw::vcache_limit_changes),
-    sv::make_int("cache_limit_slots", &svector::hnsw::vcache_limit_slots)});
+    sv::make_int("cache_limit_slots", &svector::hnsw::vcache_limit_slots),
+    // Neighbour list cache. Every graph write makes the whole cache stale, so
+    // misses after a write are refills; refused counts fills dropped because
+    // a write finished first, or because the cache is full. nbr_cache_bytes
+    // is a gauge.
+    sv::make_int("nbr_cache_hits", &svector::hnsw::ncache_hits),
+    sv::make_int("nbr_cache_misses", &svector::hnsw::ncache_misses),
+    sv::make_int("nbr_cache_refused", &svector::hnsw::ncache_refused),
+    sv::make_int("nbr_cache_bytes", &svector::hnsw::ncache_bytes)});
 
 VEF_GENERATE_ENTRY_POINTS(
     make_extension()

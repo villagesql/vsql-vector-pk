@@ -1,0 +1,117 @@
+# The neighbour list cache (vsql_vector.neighbour_cache_size) serves searches
+# the same lists their records hold, and a graph write makes it stale.
+#
+# The cache changes where a search reads a node's neighbours from, not what
+# it reads, so every search returns exactly the rows it returns with the cache
+# off. A second run of the same queries finds every list it needs in the
+# cache. After inserts, searches must see the new links: rows near the
+# inserted ones are only reachable through lists the inserts rewrote.
+
+INSTALL EXTENSION vsql_vector;
+
+SET @saved_nbr_cache_size = @@GLOBAL.vsql_vector.neighbour_cache_size;
+
+CREATE TABLE t (
+  id INT PRIMARY KEY,
+  v  SVECTOR(4) NOT NULL,
+  INDEX idx_v (v hnsw_l2) USING EXTENDED(hnsw) WITH (M = 8, ef_construction = 32)
+) ENGINE=InnoDB;
+
+# Each vector is passed to FROM_STRING as a literal: a computed string argument
+# leaves the dimension unknown and the insert into SVECTOR(4) fails to decode.
+--disable_query_log
+--let $i = 1
+while ($i <= 1000)
+{
+  --let $vec = `SELECT CONCAT('[', SIN($i), ', ', COS($i), ', ', SIN($i * 0.7), ', ', COS($i * 1.3), ']')`
+  --eval INSERT INTO t VALUES ($i, SVECTOR::FROM_STRING('$vec'))
+  --inc $i
+}
+--enable_query_log
+
+CREATE TABLE r (
+  q    INT,
+  pass VARCHAR(16),
+  ids  JSON,
+  PRIMARY KEY (q, pass)
+) ENGINE=InnoDB;
+
+SET SESSION vsql_vector.ef_search = 40;
+
+SET GLOBAL vsql_vector.neighbour_cache_size = 0;
+--let $pass = off
+--source hnsw_neighbour_cache_pass.inc
+
+SET GLOBAL vsql_vector.neighbour_cache_size = 4194304;
+SELECT VARIABLE_VALUE INTO @hit0 FROM performance_schema.global_status
+  WHERE VARIABLE_NAME = 'vsql_vector.nbr_cache_hits';
+SELECT VARIABLE_VALUE INTO @miss0 FROM performance_schema.global_status
+  WHERE VARIABLE_NAME = 'vsql_vector.nbr_cache_misses';
+--let $pass = cold
+--source hnsw_neighbour_cache_pass.inc
+SELECT VARIABLE_VALUE INTO @hit1 FROM performance_schema.global_status
+  WHERE VARIABLE_NAME = 'vsql_vector.nbr_cache_hits';
+SELECT VARIABLE_VALUE INTO @miss1 FROM performance_schema.global_status
+  WHERE VARIABLE_NAME = 'vsql_vector.nbr_cache_misses';
+--let $pass = warm
+--source hnsw_neighbour_cache_pass.inc
+SELECT VARIABLE_VALUE INTO @hit2 FROM performance_schema.global_status
+  WHERE VARIABLE_NAME = 'vsql_vector.nbr_cache_hits';
+SELECT VARIABLE_VALUE INTO @miss2 FROM performance_schema.global_status
+  WHERE VARIABLE_NAME = 'vsql_vector.nbr_cache_misses';
+
+--echo # The first run with the cache on filled it, and the second found every
+--echo # list it needed there.
+SELECT @miss1 - @miss0 > 0 AS cold_filled, @hit2 - @hit1 > 0 AS warm_hits,
+       @miss2 - @miss1 AS warm_misses;
+SELECT VARIABLE_VALUE > 0 AS cache_allocated FROM performance_schema.global_status
+  WHERE VARIABLE_NAME = 'vsql_vector.nbr_cache_bytes';
+
+--echo # Both runs returned exactly the rows the cache-off run returned.
+SELECT COUNT(*) AS queries, SUM(c.ids = o.ids) AS cold_same, SUM(w.ids = o.ids) AS warm_same
+  FROM r o JOIN r c ON c.q = o.q AND c.pass = 'cold'
+           JOIN r w ON w.q = o.q AND w.pass = 'warm'
+  WHERE o.pass = 'off';
+
+# Rows near [10, 10, 10, 10], far from every existing row, so query 0 can
+# only reach them through the links these inserts add to existing lists.
+--disable_query_log
+--let $i = 1001
+while ($i <= 1050)
+{
+  --let $vec = `SELECT CONCAT('[', 10 + 0.1 * SIN($i), ', ', 10 + 0.1 * COS($i), ', ', 10 + 0.1 * SIN($i * 0.7), ', ', 10 + 0.1 * COS($i * 1.3), ']')`
+  --eval INSERT INTO t VALUES ($i, SVECTOR::FROM_STRING('$vec'))
+  --inc $i
+}
+--enable_query_log
+
+--let $pass = after
+--source hnsw_neighbour_cache_pass.inc
+SET GLOBAL vsql_vector.neighbour_cache_size = 0;
+--let $pass = after_off
+--source hnsw_neighbour_cache_pass.inc
+
+--echo # After the inserts, the cache served no list from before them: query 0
+--echo # finds only inserted rows, and every query matches the cache-off run.
+SELECT JSON_LENGTH(ids) AS found,
+       (SELECT COUNT(*) FROM JSON_TABLE(ids, '$[*]' COLUMNS (id INT PATH '$')) j
+         WHERE j.id > 1000) AS inserted_rows
+  FROM r WHERE q = 0 AND pass = 'after';
+SELECT COUNT(*) AS queries, SUM(a.ids = o.ids) AS same
+  FROM r a JOIN r o ON o.q = a.q AND o.pass = 'after_off'
+  WHERE a.pass = 'after';
+
+--echo # A delete mark also makes the cache stale; either way the deleted rows
+--echo # are not returned.
+SET GLOBAL vsql_vector.neighbour_cache_size = 4194304;
+DELETE FROM t WHERE id > 1040;
+--let $pass = deleted
+--source hnsw_neighbour_cache_pass.inc
+SELECT COUNT(*) AS deleted_rows_returned
+  FROM r, JSON_TABLE(r.ids, '$[*]' COLUMNS (id INT PATH '$')) j
+  WHERE r.pass = 'deleted' AND j.id > 1040;
+
+DROP TABLE r;
+DROP TABLE t;
+SET GLOBAL vsql_vector.neighbour_cache_size = @saved_nbr_cache_size;
+UNINSTALL EXTENSION vsql_vector;

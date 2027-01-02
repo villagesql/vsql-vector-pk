@@ -70,6 +70,11 @@ inline long long vcache_resident_bytes = 0;
 inline long long vcache_limit_changes = 0;
 inline long long vcache_limit_slots = 0;
 
+inline long long ncache_hits = 0;
+inline long long ncache_misses = 0;
+inline long long ncache_refused = 0;
+inline long long ncache_bytes = 0;
+
 inline void stat_add(long long &counter, long long n) {
   __atomic_fetch_add(&counter, n, __ATOMIC_RELAXED);
 }
